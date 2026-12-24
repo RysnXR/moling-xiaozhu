@@ -1,0 +1,573 @@
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #F5EFE0;
+  --color-paper-aged: #EDE3CC;
+  --color-ink: #1F1E1C;
+  --color-ink-light: #424C50;
+  --color-ash: #75878A;
+  --color-bamboo: #789262;
+  --color-vermilion: #9D2933;
+  --color-gold: #C9A45C;
+  --color-night: #2A2F3A;
+  /* Classical Kai/Serif typography pairing strictly with fallback */
+  --font-display: "Noto Serif TC", "KaiTi", "DFKai-SB", "BiauKai", "PMingLiU", serif;
+  --font-body: "Noto Serif TC", "LXGW WenKai TC", "KaiTi", "DFKai-SB", "PingFang TC", serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    overflow-x: hidden;
+    font-family: var(--font-body);
+    background-color: #F5EFE0;
+    color: #1F1E1C;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Subtle antique Xuan rice paper fiber texture */
+.paper-grain {
+  background-image:
+    radial-gradient(rgba(31, 30, 28, 0.032) 0.7px, transparent 0.7px),
+    radial-gradient(rgba(66, 76, 80, 0.038) 0.9px, transparent 0.9px),
+    linear-gradient(125deg, rgba(237, 227, 204, 0.34) 0%, rgba(245, 239, 224, 0) 48%, rgba(117, 135, 138, 0.14) 100%);
+  background-size: 26px 26px, 38px 38px, 100% 100%;
+  background-position: 0 0, 13px 19px, 0 0;
+}
+
+.night-grain {
+  background-image:
+    radial-gradient(rgba(245, 239, 224, 0.036) 0.7px, transparent 0.7px),
+    radial-gradient(rgba(117, 135, 138, 0.025) 0.9px, transparent 0.9px);
+  background-size: 28px 28px, 42px 42px;
+  background-position: 0 0, 14px 21px;
+}
+
+/* Custom thin ink scrollbars */
+.ink-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.ink-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.ink-scroll::-webkit-scrollbar-thumb {
+  background: rgba(66, 76, 80, 0.35);
+  border-radius: 2px;
+}
+
+/* Carved Jin-Shi vermilion seal impression (金石篆刻紅印) */
+.seal-stamp {
+  border: 1.5px solid #9D2933;
+  color: #9D2933;
+  font-family: var(--font-display);
+  letter-spacing: 0.08em;
+  box-shadow: inset 0 0 0 1px rgba(157, 41, 51, 0.22);
+}
+
+.seal-btn {
+  border: 1.5px solid #9D2933;
+  background-color: rgba(157, 41, 51, 0.08);
+  color: #9D2933;
+  font-family: var(--font-display);
+  letter-spacing: 0.1em;
+  box-shadow: inset 0 0 0 1px rgba(157, 41, 51, 0.18);
+  transition: transform 0.25s ease, background-color 0.25s ease, color 0.25s ease, opacity 0.25s ease;
+}
+.seal-btn:hover {
+  background-color: #9D2933;
+  color: #F5EFE0;
+}
+.seal-btn:active {
+  transform: scale(0.96);
+}
+
+.seal-btn-solid {
+  border: 1.5px solid #9D2933;
+  background-color: #9D2933;
+  color: #F5EFE0;
+  font-family: var(--font-display);
+  letter-spacing: 0.12em;
+  box-shadow: inset 0 0 0 1px rgba(245, 239, 224, 0.32);
+  transition: transform 0.25s ease, opacity 0.25s ease, background-color 0.25s ease;
+}
+.seal-btn-solid:hover {
+  opacity: 0.9;
+}
+.seal-btn-solid:active {
+  transform: scale(0.96);
+}
+
+/* ============================================================================
+ *  統一淡入淡出存在容器（FadePresence / .is-active）
+ *  禁止直接卸載導致硬切，所有彈窗、抽屜、分頁、小遊戲、提示文字共用此規範
+ * ============================================================================ */
+.fade-presence {
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition: opacity 0.45s ease, transform 0.45s ease;
+  will-change: opacity, transform;
+}
+.fade-presence.is-active {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.fade-presence--fade {
+  transform: none;
+}
+.fade-presence--fade.is-active {
+  transform: none;
+}
+
+.fade-presence--scale {
+  transform: scale(0.97) translateY(8px);
+}
+.fade-presence--scale.is-active {
+  transform: scale(1) translateY(0);
+}
+
+.fade-presence--drawer-up {
+  transform: translateY(20px);
+}
+.fade-presence--drawer-up.is-active {
+  transform: translateY(0);
+}
+
+.fade-presence--toast {
+  transform: translate(-50%, -10px);
+}
+.fade-presence--toast.is-active {
+  transform: translate(-50%, 0);
+}
+
+/* ============================================================================
+ *  靈獸雙層重疊 Crossfade（0.8s 淡出舊圖層、0.8s 微糊轉清晰淡入新圖層）
+ * ============================================================================ */
+.spirit-crossfade-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  filter: blur(4px);
+  transition: opacity 0.8s ease-in-out, filter 0.8s ease-in-out;
+  will-change: opacity, filter;
+}
+.spirit-crossfade-layer.is-active {
+  opacity: 1;
+  filter: blur(0px);
+}
+.spirit-crossfade-layer.is-exiting {
+  opacity: 0;
+  filter: blur(2px);
+}
+
+/* 全域光影與按鈕柔和過渡 */
+.lighting-transition {
+  transition: background-color 1s ease-in-out, background 1s ease-in-out, color 1s ease-in-out, border-color 1s ease-in-out, opacity 1s ease-in-out, box-shadow 1s ease-in-out;
+}
+
+button,
+[role="button"] {
+  transition: transform 0.25s ease, opacity 0.25s ease, background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease;
+}
+
+/* Keyframe animations (compositor-only: transform & opacity) */
+@keyframes ink-breathe {
+  0%, 100% { transform: scale(1) translateY(3px); }
+  50% { transform: scale(1.02) translateY(-3px); }
+}
+
+/* 多節點巢狀關節層級擺動（2D 皮影戲／簡易骨骼鍊） */
+@keyframes joint-sway {
+  0%, 100% {
+    transform: rotate(calc(var(--joint-amp, 4deg) * var(--joint-amp-scale, 1) * -1));
+  }
+  50% {
+    transform: rotate(calc(var(--joint-amp, 4deg) * var(--joint-amp-scale, 1)));
+  }
+}
+
+@keyframes ink-shadow-breathe {
+  0%, 100% { transform: scaleX(1.04) scaleY(1.06); opacity: 0.72; }
+  50% { transform: scaleX(0.92) scaleY(0.88); opacity: 0.44; }
+}
+
+@keyframes tail-micro-sway {
+  0%, 100% { transform: rotate(-1.8deg) translateY(1px); }
+  50% { transform: rotate(1.8deg) translateY(-2px); }
+}
+
+@keyframes ornament-micro-sway {
+  0%, 100% { transform: rotate(1.4deg) translateY(-2px); }
+  50% { transform: rotate(-1.4deg) translateY(2px); }
+}
+
+@keyframes spirit-float-drift {
+  0%, 100% { transform: translate(0px, 3px) scale(1); }
+  50% { transform: translate(0px, -4px) scale(1.018); }
+}
+
+@keyframes ink-sway-music {
+  0%, 100% { transform: rotate(-2.5deg) translateY(0px) scale(1.015); }
+  25% { transform: rotate(0deg) translateY(-7px) scale(1.02); }
+  50% { transform: rotate(2.5deg) translateY(0px) scale(1.015); }
+  75% { transform: rotate(0deg) translateY(-7px) scale(1.02); }
+}
+
+@keyframes ink-droop {
+  0%, 100% { transform: scale(1.02, 0.94) translateY(6px); }
+  50% { transform: scale(1.03, 0.92) translateY(8px); }
+}
+
+@keyframes ink-sleep {
+  0%, 100% { transform: scale(1.02, 0.93) translateY(7px); }
+  50% { transform: scale(1.04, 0.91) translateY(9px); }
+}
+
+@keyframes ink-happy-hop {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  30% { transform: translateY(-16px) scale(1.04); }
+  65% { transform: translateY(2px) scale(0.98); }
+}
+
+@keyframes ink-eat-chomp {
+  0%, 100% { transform: scale(1); }
+  25% { transform: scale(1.07, 0.94); }
+  50% { transform: scale(0.96, 1.05); }
+  75% { transform: scale(1.04, 0.97); }
+}
+
+@keyframes candle-flicker {
+  0%, 100% { transform: scale(1, 1) rotate(-1deg); opacity: 0.94; }
+  25% { transform: scale(1.05, 0.95) rotate(1.5deg); opacity: 1; }
+  50% { transform: scale(0.95, 1.07) rotate(-2deg); opacity: 0.88; }
+  75% { transform: scale(1.04, 1.02) rotate(1deg); opacity: 0.96; }
+}
+
+@keyframes candle-glow {
+  0%, 100% { transform: scale(1); opacity: 0.6; }
+  50% { transform: scale(1.08); opacity: 0.82; }
+}
+
+@keyframes bamboo-shadow-sway {
+  0%, 100% { transform: rotate(0deg) translateX(0px); }
+  50% { transform: rotate(2.4deg) translateX(5px); }
+}
+
+@keyframes float-up-fade {
+  0% { transform: translateY(0px) scale(0.85); opacity: 0; }
+  18% { opacity: 1; transform: translateY(-10px) scale(1); }
+  100% { transform: translateY(-48px) scale(1.08); opacity: 0; }
+}
+
+@keyframes zzz-float {
+  0% { transform: translate(0px, 0px) scale(0.75); opacity: 0; }
+  20% { opacity: 0.85; }
+  100% { transform: translate(20px, -42px) scale(1.15); opacity: 0; }
+}
+
+@keyframes smoke-wisp {
+  0% { transform: translate(0, 0) scaleX(1); opacity: 0.5; }
+  50% { transform: translate(6px, -22px) scaleX(1.3); opacity: 0.35; }
+  100% { transform: translate(-4px, -48px) scaleX(1.6); opacity: 0; }
+}
+
+@keyframes fade-in-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Form signature actions & rigged part motion */
+@keyframes luan-ruffle {
+  0% { transform: translateY(0px) rotate(0deg) scale(1); }
+  25% { transform: translateY(-10px) rotate(-3deg) scale(1.04); }
+  50% { transform: translateY(-14px) rotate(3deg) scale(1.05); }
+  75% { transform: translateY(-6px) rotate(-2deg) scale(1.02); }
+  100% { transform: translateY(0px) rotate(0deg) scale(1); }
+}
+
+@keyframes tortoise-tuck {
+  0% { transform: translateY(0px) scale(1, 1); }
+  30% { transform: translateY(14px) scale(0.95, 0.88); }
+  60% { transform: translateY(14px) scale(0.94, 0.87); }
+  82% { transform: translateY(-4px) scale(1.02, 1.03); }
+  100% { transform: translateY(0px) scale(1, 1); }
+}
+
+@keyframes qilin-flick {
+  0% { transform: translateY(0px) rotate(0deg) scale(1); }
+  28% { transform: translateY(-12px) rotate(-3deg) scale(1.05); }
+  62% { transform: translateY(-2px) rotate(2.5deg) scale(1.02); }
+  100% { transform: translateY(0px) rotate(0deg) scale(1); }
+}
+
+@keyframes fox-wag-body {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  25% { transform: translateY(-6px) rotate(-2.5deg); }
+  55% { transform: translateY(-4px) rotate(2.5deg); }
+  80% { transform: translateY(-2px) rotate(-1.5deg); }
+}
+
+@keyframes part-sway {
+  0%, 100% { transform: rotate(-2.5deg); }
+  50% { transform: rotate(2.5deg); }
+}
+
+@keyframes part-flap-l {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-9deg); }
+}
+
+@keyframes part-flap-r {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(9deg); }
+}
+
+.anim-breathe { animation: ink-breathe 5.2s ease-in-out infinite; }
+.anim-shadow-breathe { animation: ink-shadow-breathe 5.2s ease-in-out infinite; }
+.anim-tail-sway { animation: tail-micro-sway 5.4s ease-in-out -1.4s infinite; }
+.anim-ornament-sway { animation: ornament-micro-sway 4.8s ease-in-out -2.6s infinite; }
+.anim-float-drift { animation: spirit-float-drift 5.6s ease-in-out infinite; }
+.anim-sway-music { animation: ink-sway-music 2.4s ease-in-out infinite; }
+.anim-droop { animation: ink-droop 4.5s ease-in-out infinite; }
+.anim-sleep { animation: ink-sleep 4.6s ease-in-out infinite; }
+.anim-happy-hop { animation: ink-happy-hop 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.anim-eat-chomp { animation: ink-eat-chomp 0.55s ease-in-out 2; }
+.anim-candle-flicker { animation: candle-flicker 1.9s ease-in-out infinite; transform-origin: 50% 90%; }
+.anim-candle-glow { animation: candle-glow 2.4s ease-in-out infinite; transform-origin: center; }
+.anim-bamboo-sway { animation: bamboo-shadow-sway 7.5s ease-in-out infinite; transform-origin: top right; }
+.anim-float-up { animation: float-up-fade 1.35s ease-out forwards; }
+.anim-zzz { animation: zzz-float 2.8s ease-out infinite; }
+.anim-smoke { animation: smoke-wisp 2.4s ease-out forwards; }
+.anim-fade-in { animation: fade-in-up 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
+.anim-luan-ruffle { animation: luan-ruffle 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.anim-tortoise-tuck { animation: tortoise-tuck 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards; transform-origin: 50% 75%; }
+.anim-qilin-flick { animation: qilin-flick 0.88s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.anim-fox-wag-body { animation: fox-wag-body 0.95s ease-in-out forwards; }
+.anim-part-sway { animation: part-sway 4.2s ease-in-out infinite; }
+.anim-part-flap-l { animation: part-flap-l 3.6s ease-in-out infinite; }
+.anim-part-flap-r { animation: part-flap-r 3.6s ease-in-out infinite; }
+
+.joint-seg {
+  --joint-amp-scale: 1;
+  --joint-dur-scale: 1;
+  transform-box: view-box;
+  animation: joint-sway calc(var(--joint-dur, 4.4s) * var(--joint-dur-scale)) ease-in-out var(--joint-delay, 0s) infinite;
+  will-change: transform;
+}
+
+/* 撫摸／點擊後 1.5 秒亢奮加速回饋：加快擺動速度並放大擺幅 */
+.is-excited .joint-seg {
+  --joint-amp-scale: 1.58;
+  --joint-dur-scale: 0.42;
+}
+
+/* 熄燭安眠時放緩並收斂關節擺動 */
+.is-sleeping .joint-seg {
+  --joint-amp-scale: 0.55;
+  --joint-dur-scale: 1.45;
+}
+
+/* 多節點全身骨骼輔助關鍵影格（僅使用 transform / opacity） */
+@keyframes rig-torso-breathe {
+  0%, 100% { transform: scale(1, 0.992) translateY(1.5px); }
+  50% { transform: scale(1.018, 1.022) translateY(-1.5px); }
+}
+
+@keyframes rig-head-idle {
+  0%, 100% { transform: rotate(-1.6deg) translateY(0.8px); }
+  50% { transform: rotate(1.6deg) translateY(-0.8px); }
+}
+
+@keyframes rig-ear-twitch {
+  0%, 72%, 100% { transform: rotate(0deg); }
+  78% { transform: rotate(var(--ear-amp, 6deg)); }
+  84% { transform: rotate(calc(var(--ear-amp, 6deg) * -0.4)); }
+  90% { transform: rotate(calc(var(--ear-amp, 6deg) * 0.55)); }
+}
+
+@keyframes rig-paw-shift {
+  0%, 100% { transform: rotate(0deg) translateY(0px); }
+  50% { transform: rotate(var(--paw-amp, 2.6deg)) translateY(-1.2px); }
+}
+
+@keyframes rig-wing-flap {
+  0%, 100% { transform: rotate(calc(var(--wing-amp, 5deg) * var(--joint-amp-scale, 1) * -0.4)); }
+  50% { transform: rotate(calc(var(--wing-amp, 5deg) * var(--joint-amp-scale, 1))); }
+}
+
+@keyframes rig-tortoise-neck-tuck {
+  0% { transform: translate(0px, 0px) scale(1); }
+  26% { transform: translate(-24px, 6px) scale(0.76, 0.88); }
+  62% { transform: translate(-26px, 7px) scale(0.74, 0.86); }
+  84% { transform: translate(5px, -2px) scale(1.04, 1.02); }
+  100% { transform: translate(0px, 0px) scale(1); }
+}
+
+@keyframes rig-qilin-head-lift {
+  0% { transform: translate(0px, 0px) rotate(0deg); }
+  30% { transform: translate(-4px, -10px) rotate(-6deg); }
+  65% { transform: translate(2px, -3px) rotate(3deg); }
+  100% { transform: translate(0px, 0px) rotate(0deg); }
+}
+
+@keyframes rig-luan-crest-perk {
+  0% { transform: rotate(0deg); }
+  25% { transform: rotate(-9deg); }
+  55% { transform: rotate(7deg); }
+  80% { transform: rotate(-4deg); }
+  100% { transform: rotate(0deg); }
+}
+
+.rig-torso-breathe {
+  transform-box: view-box;
+  animation: rig-torso-breathe 5.2s ease-in-out infinite;
+  will-change: transform;
+}
+.rig-head-idle {
+  transform-box: view-box;
+  animation: rig-head-idle 6.4s ease-in-out infinite;
+  will-change: transform;
+}
+.rig-ear-twitch {
+  transform-box: view-box;
+  animation: rig-ear-twitch var(--ear-dur, 7.2s) ease-in-out var(--ear-delay, 0s) infinite;
+  will-change: transform;
+}
+.rig-paw-shift {
+  transform-box: view-box;
+  animation: rig-paw-shift var(--paw-dur, 5.4s) ease-in-out var(--paw-delay, 0s) infinite;
+  will-change: transform;
+}
+.rig-wing-seg {
+  --joint-amp-scale: 1;
+  --joint-dur-scale: 1;
+  transform-box: view-box;
+  animation: rig-wing-flap calc(var(--wing-dur, 4.4s) * var(--joint-dur-scale)) ease-in-out var(--wing-delay, 0s) infinite;
+  will-change: transform;
+}
+
+.is-excited .rig-wing-seg {
+  --joint-amp-scale: 1.85;
+  --joint-dur-scale: 0.36;
+}
+.is-excited .rig-ear-twitch {
+  animation-duration: 1.1s;
+}
+.is-excited .rig-paw-shift {
+  animation-duration: 1.2s;
+}
+
+.is-sleeping .rig-torso-breathe {
+  animation-duration: 6.4s;
+}
+.is-sleeping .rig-head-idle,
+.is-sleeping .rig-ear-twitch,
+.is-sleeping .rig-paw-shift {
+  animation-play-state: paused;
+}
+.is-sleeping .rig-wing-seg {
+  --joint-amp-scale: 0.35;
+  --joint-dur-scale: 1.6;
+}
+
+.anim-tortoise-neck-tuck {
+  transform-box: view-box;
+  animation: rig-tortoise-neck-tuck 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.anim-qilin-head-lift {
+  transform-box: view-box;
+  animation: rig-qilin-head-lift 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.anim-luan-crest-perk {
+  transform-box: view-box;
+  animation: rig-luan-crest-perk 0.9s ease-in-out forwards;
+}
+
+/* Custom minimalist range input strictly using palette colors */
+input[type="range"].ink-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(117, 135, 138, 0.55);
+  outline: none;
+}
+input[type="range"].ink-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #789262;
+  border: 1.5px solid #F5EFE0;
+  cursor: pointer;
+}
+input[type="range"].ink-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #789262;
+  border: 1.5px solid #F5EFE0;
+  cursor: pointer;
+}
+
+.night-mode input[type="range"].ink-slider {
+  background: rgba(117, 135, 138, 0.3);
+}
+.night-mode input[type="range"].ink-slider::-webkit-slider-thumb {
+  background: #C9A45C;
+  border-color: #2A2F3A;
+}
+.night-mode input[type="range"].ink-slider::-moz-range-thumb {
+  background: #C9A45C;
+  border-color: #2A2F3A;
+}
+
+/* 切換分頁或縮小視窗時自動暫停全部 CSS 微動以節省行動端電量 */
+[data-doc-hidden="true"] *,
+[data-doc-hidden="true"] *::before,
+[data-doc-hidden="true"] *::after {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-breathe,
+  .anim-shadow-breathe,
+  .anim-tail-sway,
+  .anim-ornament-sway,
+  .anim-float-drift,
+  .anim-sway-music,
+  .anim-droop,
+  .anim-sleep,
+  .anim-candle-flicker,
+  .anim-candle-glow,
+  .anim-bamboo-sway,
+  .anim-part-sway,
+  .anim-part-flap-l,
+  .anim-part-flap-r,
+  .joint-seg,
+  .rig-torso-breathe,
+  .rig-head-idle,
+  .rig-ear-twitch,
+  .rig-paw-shift,
+  .rig-wing-seg,
+  .anim-zzz {
+    animation: none !important;
+  }
+
+  .anim-fade-in {
+    animation-duration: 0.01ms !important;
+  }
+}
