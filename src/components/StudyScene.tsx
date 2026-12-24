@@ -385,13 +385,19 @@ export const StudyScene: React.FC<StudySceneProps> = ({
               className="absolute inset-0 w-full h-full select-none"
               style={{ filter: 'drop-shadow(0 6px 5px rgba(50, 35, 20, 0.28))' }}
             />
-            <img
-              src={`${import.meta.env.BASE_URL}scene/candle_flame.webp`}
-              alt=""
-              draggable={false}
-              className="absolute inset-0 w-full h-full select-none anim-candle-flicker"
-              style={{ transformOrigin: '49.9% 19.1%', opacity: pet.isSleeping ? 0 : 1, transition: 'opacity 1s ease-in-out' }}
-            />
+            <div
+              className="absolute inset-0"
+              style={{ opacity: pet.isSleeping ? 0 : 1, transition: 'opacity 1s ease-in-out' }}
+            >
+              {/* 閃爍動畫放在內層：anim-candle-flicker 的關鍵影格會改 opacity，若和熄燭淡出放同一層，會蓋掉熄燭時的透明度 */}
+              <img
+                src={`${import.meta.env.BASE_URL}scene/candle_flame.webp`}
+                alt=""
+                draggable={false}
+                className="absolute inset-0 w-full h-full select-none anim-candle-flicker"
+                style={{ transformOrigin: '49.9% 19.1%' }}
+              />
+            </div>
           </div>
           <span
             className="absolute -top-5 left-1/2 -translate-x-1/2 text-[11px] tracking-[0.14em] whitespace-nowrap font-display opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-300"
