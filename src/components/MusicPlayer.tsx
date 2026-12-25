@@ -27,6 +27,7 @@ import {
 } from '../utils/musicDb';
 import { FadePresence } from './FadePresence';
 import { YouTubeFavorites } from './YouTubeFavorites';
+import { YouTubeAccount } from './YouTubeAccount';
 import { useYouTubeMusic } from '../hooks/useYouTubeMusic';
 import { MusicSource, loadMusicSource, saveMusicSource } from '../utils/youtube';
 
@@ -744,7 +745,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             <ChevronDown className="w-4 h-4" />
           </button>
         </div>
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-4 pt-3">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-4 pt-3 overflow-y-auto ink-scroll" style={{ maxHeight: 'calc(86vh - 48px)' }}>
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               {/* Left: Transport & Seek & Volume */}
               <div className="lg:col-span-5 space-y-4">
@@ -918,7 +919,21 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                     accentCol={accentCol}
                     borderCol={borderCol}
                     onUserInteract={onUserInteract}
-                    accountSlot={ytAccountSlot?.(yt)}
+                    accountSlot={
+                      ytAccountSlot ? (
+                        ytAccountSlot(yt)
+                      ) : (
+                        <YouTubeAccount
+                          yt={yt}
+                          isNight={isNight}
+                          primaryText={primaryText}
+                          mutedText={mutedText}
+                          accentCol={accentCol}
+                          borderCol={borderCol}
+                          onUserInteract={onUserInteract}
+                        />
+                      )
+                    }
                   />
                 </div>
               ) : (

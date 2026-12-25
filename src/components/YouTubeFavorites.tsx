@@ -168,9 +168,25 @@ export const YouTubeFavorites: React.FC<Props> = ({
 
       {accountSlot}
 
-      <span className="text-xs font-medium" style={{ color: mutedText }}>
-        我的收藏（{yt.favorites.length}）・存在這台裝置的瀏覽器
-      </span>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium" style={{ color: mutedText }}>
+          我的收藏（{yt.favorites.length}）・存在這台裝置的瀏覽器
+        </span>
+        {yt.nowVideoId && !yt.favorites.some((f) => f.key === `v:${yt.nowVideoId}`) && (
+          <button
+            type="button"
+            onClick={() => {
+              onUserInteract();
+              if (yt.addVideo(yt.nowVideoId!, yt.nowTitle ?? undefined)) yt.showNotice('已把正在播的歌加進收藏');
+            }}
+            className="inline-flex items-center gap-1 px-2 min-h-[30px] rounded-md text-[11px] cursor-pointer border whitespace-nowrap"
+            style={{ borderColor: borderCol, color: accentCol }}
+          >
+            <Plus className="w-3 h-3" />
+            收藏正在播的歌
+          </button>
+        )}
+      </div>
       <div
         className="max-h-44 sm:max-h-48 overflow-y-auto ink-scroll rounded-xl border"
         style={{

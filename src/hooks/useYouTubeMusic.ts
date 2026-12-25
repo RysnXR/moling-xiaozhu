@@ -4,6 +4,7 @@ import {
   YTPlayer,
   YtItem,
   loadFavorites,
+  makeVideoItem,
   loadYouTubeApi,
   parseYouTubeInput,
   saveFavorites,
@@ -47,6 +48,9 @@ export interface YouTubeMusic {
   clearError: () => void;
   /** 登入後同步時用：整批換掉收藏 */
   replaceFavorites: (list: YtItem[]) => void;
+  /** 收藏一首影片（已存在就略過），回傳是否新增 */
+  addVideo: (videoId: string, title?: string) => boolean;
+  showNotice: (msg: string) => void;
 }
 
 export function useYouTubeMusic({ audioSettings, active, onPlayingChange }: Options): YouTubeMusic {
@@ -442,6 +446,16 @@ export function useYouTubeMusic({ audioSettings, active, onPlayingChange }: Opti
     setFavorites(list);
   }, []);
 
+  const addVideo = useCallback((videoId: string, title?: string) => {
+    const key = `v:${videoId}`;
+    if (favoritesRef.current.some((f) => f.key === key)) return false;
+    const item = makeVideoItem(videoId, title);
+    const nextList = [...favoritesRef.current, item];
+    favoritesRef.current = nextList;
+    setFavorites(nextList);
+    return true;
+  }, []);
+
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
     window.setTimeout(() => setNotice((n) => (n === msg ? null : n)), 2600);
@@ -477,5 +491,7 @@ export function useYouTubeMusic({ audioSettings, active, onPlayingChange }: Opti
     pause,
     clearError: () => setErrorMsg(null),
     replaceFavorites,
+    addVideo,
+    showNotice,
   };
 }
