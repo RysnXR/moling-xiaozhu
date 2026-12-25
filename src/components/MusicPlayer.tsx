@@ -508,7 +508,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     : {
         right: 12,
         bottom: 'calc(64px + env(safe-area-inset-bottom, 0px))',
-        width: 'min(240px, 46vw)',
+        width: 'min(200px, 40vw)',
         aspectRatio: '16 / 9',
         zIndex: 35,
       };

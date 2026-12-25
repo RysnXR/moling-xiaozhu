@@ -195,8 +195,14 @@ export function useYouTubeMusic({ audioSettings, active, onPlayingChange }: Opti
     if (!p || !cur) return;
     const embedBlocked = code === 101 || code === 150 || code === 153 || code === 100;
     if (cur.kind === 'video' && embedBlocked) {
-      setFavorites((prev) => prev.map((f) => (f.key === cur.key ? { ...f, blocked: true } : f)));
-      queueRef.current = queueRef.current.map((q) => (q.key === cur.key ? { ...q, blocked: true } : q));
+      const mark = (f: YtItem): YtItem =>
+        f.key === cur.key
+          ? { ...f, blocked: true, ...(f.placeholderTitle ? { title: '無法在這裡播放的影片', placeholderTitle: false } : {}) }
+          : f;
+      setFavorites((prev) => prev.map(mark));
+      queueRef.current = queueRef.current.map(mark);
+      currentRef.current = mark(cur);
+      setCurrentItem(currentRef.current);
     }
     // 自動跳下一首（清單內就跳清單的下一首）
     const isList = cur.kind === 'playlist';
