@@ -26,6 +26,9 @@ import {
   saveTrackOrder,
 } from '../utils/musicDb';
 import { FadePresence } from './FadePresence';
+import { YouTubeFavorites } from './YouTubeFavorites';
+import { useYouTubeMusic } from '../hooks/useYouTubeMusic';
+import { MusicSource, loadMusicSource, saveMusicSource } from '../utils/youtube';
 
 interface MusicPlayerProps {
   isNight: boolean;
@@ -33,6 +36,8 @@ interface MusicPlayerProps {
   onUpdateAudioSettings: (patch: Partial<AudioSettings>) => void;
   onPlayingChange: (playing: boolean) => void;
   onUserInteract: () => void;
+  /** 登入後的「我的 YouTube」區塊（第二階段） */
+  ytAccountSlot?: (yt: ReturnType<typeof useYouTubeMusic>) => React.ReactNode;
 }
 
 function createInkArtworkDataUrl(): string {
@@ -78,8 +83,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   onUpdateAudioSettings,
   onPlayingChange,
   onUserInteract,
+  ytAccountSlot,
 }) => {
   const [expanded, setExpanded] = useState(false);
+  const [source, setSource] = useState<MusicSource>(() => loadMusicSource());
+  const isYt = source === 'yt';
+  const yt = useYouTubeMusic({ audioSettings, active: isYt, onPlayingChange });
   const [tracks, setTracks] = useState<TrackMeta[]>([]);
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -411,14 +420,137 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const mutedText = isNight ? '#75878A' : '#424C50';
   const accentCol = isNight ? '#C9A45C' : '#789262';
 
+  // ---- 兩種音源共用的顯示與操作 ----
+  const switchSource = (next: MusicSource) => {
+    if (next === source) return;
+    onUserInteract();
+    if (next === 'yt') {
+      audioRef.current?.pause();
+    } else {
+      yt.pause();
+    }
+    setSource(next);
+    saveMusicSource(next);
+  };
+
+  const uTitle = isYt
+    ? yt.nowTitle ?? yt.currentItem?.title ?? null
+    : currentTrack?.title ?? null;
+  const uHasTrack = isYt ? !!yt.currentItem : !!currentTrack;
+  const uPlaying = isYt ? yt.isPlaying : isPlaying;
+  const uTime = isYt ? yt.currentTime : currentTime;
+  const uDuration = isYt ? yt.duration : duration;
+  const uCanSkip = isYt ? yt.favorites.length > 0 || !!yt.currentItem : tracks.length > 0;
+  const uToggle = () => {
+    onUserInteract();
+    if (isYt) {
+      if (!yt.currentItem && yt.favorites.length === 0) {
+        setExpanded(true);
+        return;
+      }
+      yt.toggle();
+    } else {
+      void togglePlay();
+    }
+  };
+  const uNext = () => (isYt ? yt.next() : handleNext(false));
+  const uPrev = () => (isYt ? yt.prev() : handlePrev());
+  const uSubtitle = uHasTrack
+    ? `${formatTime(uTime)} / ${formatTime(uDuration)}`
+    : isYt
+    ? '點擊展開，貼上 YouTube 連結就能播'
+    : '點擊展開，自裝置匯入音檔';
+
+  // ---- YouTube 畫面位置：展開時嵌在抽屜裡，收合時縮成角落小窗 ----
+  const videoSlotRef = useRef<HTMLDivElement | null>(null);
+  const [slotRect, setSlotRect] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
+  const [miniHidden, setMiniHidden] = useState(false);
+  useEffect(() => {
+    if (!expanded || !isYt) {
+      setSlotRect(null);
+      return;
+    }
+    let raf = 0;
+    let stopAt = performance.now() + 700; // 抽屜滑入動畫期間持續追位置
+    const measure = () => {
+      const el = videoSlotRef.current;
+      if (el) {
+        const r = el.getBoundingClientRect();
+        setSlotRect((prev) =>
+          prev && Math.abs(prev.top - r.top) < 0.5 && Math.abs(prev.left - r.left) < 0.5 && Math.abs(prev.width - r.width) < 0.5
+            ? prev
+            : { top: r.top, left: r.left, width: r.width, height: r.height }
+        );
+      }
+      if (performance.now() < stopAt) raf = requestAnimationFrame(measure);
+    };
+    measure();
+    const onResize = () => {
+      stopAt = performance.now() + 200;
+      cancelAnimationFrame(raf);
+      measure();
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('scroll', onResize, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onResize, true);
+    };
+  }, [expanded, isYt]);
+  useEffect(() => {
+    if (yt.isPlaying) setMiniHidden(false);
+  }, [yt.isPlaying, yt.currentKey]);
+
+  const showVideo = isYt && !!yt.currentItem;
+  const videoStyle: React.CSSProperties = slotRect
+    ? { top: slotRect.top, left: slotRect.left, width: slotRect.width, height: slotRect.height, zIndex: 55 }
+    : {
+        right: 12,
+        bottom: 'calc(64px + env(safe-area-inset-bottom, 0px))',
+        width: 'min(240px, 46vw)',
+        aspectRatio: '16 / 9',
+        zIndex: 35,
+      };
+
   return (
     <>
+      {/* YouTube 官方嵌入播放器：同一個 iframe 不搬動，只改位置，播放不中斷 */}
+      <div
+        className="fixed rounded-lg overflow-hidden shadow-lg transition-opacity duration-300"
+        style={{
+          ...videoStyle,
+          border: `1px solid ${borderCol}`,
+          backgroundColor: '#1F1E1C',
+          opacity: showVideo && (slotRect || !miniHidden) ? 1 : 0,
+          pointerEvents: showVideo && (slotRect || !miniHidden) ? 'auto' : 'none',
+          visibility: showVideo ? 'visible' : 'hidden',
+        }}
+      >
+        <div ref={yt.containerRef} className="w-full h-full" />
+        {!slotRect && showVideo && (
+          <button
+            type="button"
+            onClick={() => {
+              yt.pause();
+              setMiniHidden(true);
+            }}
+            aria-label="暫停並收起小視窗"
+            title="暫停並收起"
+            className="absolute top-1 right-1 w-6 h-6 rounded-full flex items-center justify-center text-xs cursor-pointer"
+            style={{ backgroundColor: 'rgba(31,30,28,0.72)', color: '#F5EFE0' }}
+          >
+            ×
+          </button>
+        )}
+      </div>
+
       <audio
         ref={audioRef}
         preload="auto"
         onPlay={() => {
           setIsPlaying(true);
-          onPlayingChange(true);
+          if (!isYt) onPlayingChange(true);
         }}
         onPause={() => {
           setIsPlaying(false);
@@ -494,12 +626,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             </span>
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium truncate">
-                {currentTrack ? currentTrack.title : '尚未匯入樂曲'}
+                {uTitle ?? (isYt ? '尚未選擇歌曲' : '尚未匯入樂曲')}
               </div>
               <div className="text-[11px] tabular-nums truncate" style={{ color: mutedText }}>
-                {currentTrack
-                  ? `${formatTime(currentTime)} / ${formatTime(duration)}`
-                  : '點擊展開，自裝置匯入音檔'}
+                {uSubtitle}
               </div>
             </div>
           </button>
@@ -509,10 +639,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               type="button"
               onClick={() => {
                 onUserInteract();
-                handlePrev();
+                uPrev();
               }}
               aria-label="上一首"
-              disabled={tracks.length === 0}
+              disabled={!uCanSkip}
               className="hidden sm:flex w-10 h-10 items-center justify-center rounded-lg cursor-pointer disabled:opacity-35"
               style={{ color: primaryText }}
             >
@@ -521,22 +651,22 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
             <button
               type="button"
-              onClick={() => void togglePlay()}
-              aria-label={isPlaying ? '暫停音樂' : '播放音樂'}
+              onClick={uToggle}
+              aria-label={uPlaying ? '暫停音樂' : '播放音樂'}
               className="w-11 h-11 flex items-center justify-center rounded-full cursor-pointer transition-transform active:scale-95"
               style={{ backgroundColor: accentCol, color: isNight ? '#2A2F3A' : '#F5EFE0' }}
             >
-              {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 translate-x-0.5" />}
+              {uPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 translate-x-0.5" />}
             </button>
 
             <button
               type="button"
               onClick={() => {
                 onUserInteract();
-                handleNext(false);
+                uNext();
               }}
               aria-label="下一首"
-              disabled={tracks.length === 0}
+              disabled={!uCanSkip}
               className="hidden sm:flex w-10 h-10 items-center justify-center rounded-lg cursor-pointer disabled:opacity-35"
               style={{ color: primaryText }}
             >
@@ -573,9 +703,36 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }}
       >
         <div className="max-w-6xl mx-auto px-3 sm:px-6 h-12 flex items-center justify-between border-b" style={{ borderColor: borderCol }}>
-          <span className="text-sm font-display font-medium truncate">
-            {currentTrack ? currentTrack.title : '自選伴讀音樂抽屜'}
-          </span>
+          <div className="flex items-center gap-1 min-w-0" role="tablist" aria-label="音樂來源">
+            {([
+              ['yt', 'YouTube'],
+              ['local', '本機音檔'],
+            ] as const).map(([key, label]) => {
+              const on = source === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  onClick={() => switchSource(key)}
+                  className="px-3 min-h-[34px] rounded-lg text-sm font-display cursor-pointer transition-colors whitespace-nowrap"
+                  style={{
+                    color: on ? primaryText : mutedText,
+                    fontWeight: on ? 600 : 400,
+                    backgroundColor: on
+                      ? isNight
+                        ? 'rgba(201, 164, 92, 0.16)'
+                        : 'rgba(120, 146, 98, 0.16)'
+                      : 'transparent',
+                    borderBottom: on ? `2px solid ${accentCol}` : '2px solid transparent',
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
             onClick={() => setExpanded(false)}
@@ -591,29 +748,47 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               {/* Left: Transport & Seek & Volume */}
               <div className="lg:col-span-5 space-y-4">
+                {isYt && (
+                  <div
+                    ref={videoSlotRef}
+                    className="w-full max-w-[420px] mx-auto aspect-video rounded-lg flex items-center justify-center text-xs text-center px-4"
+                    style={{
+                      border: `1px dashed ${borderCol}`,
+                      color: mutedText,
+                      backgroundColor: isNight ? 'rgba(31, 30, 28, 0.42)' : 'rgba(245, 239, 224, 0.55)',
+                    }}
+                  >
+                    {!yt.currentItem && '選一首收藏或貼上連結，畫面會出現在這裡'}
+                  </div>
+                )}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs tabular-nums" style={{ color: mutedText }}>
-                    <span>{formatTime(currentTime)}</span>
-                    <span>{formatTime(duration)}</span>
+                    <span>{formatTime(uTime)}</span>
+                    <span>{formatTime(uDuration)}</span>
                   </div>
                   <input
                     type="range"
                     min={0}
-                    max={Math.max(1, duration)}
+                    max={Math.max(1, uDuration)}
                     step={0.1}
-                    value={Math.min(currentTime, Math.max(1, duration))}
-                    disabled={!currentTrack}
+                    value={Math.min(uTime, Math.max(1, uDuration))}
+                    disabled={!uHasTrack}
                     aria-label="播放進度"
                     onPointerDown={() => { isSeekingRef.current = true; }}
-                    onChange={(e) => setCurrentTime(Number(e.target.value))}
+                    onChange={(e) => {
+                      if (isYt) yt.seek(Number(e.target.value));
+                      else setCurrentTime(Number(e.target.value));
+                    }}
                     onPointerUp={(e) => {
                       const val = Number((e.target as HTMLInputElement).value);
-                      if (audioRef.current) audioRef.current.currentTime = val;
+                      if (isYt) yt.seek(val);
+                      else if (audioRef.current) audioRef.current.currentTime = val;
                       isSeekingRef.current = false;
                     }}
                     onKeyUp={(e) => {
                       const val = Number((e.target as HTMLInputElement).value);
-                      if (audioRef.current) audioRef.current.currentTime = val;
+                      if (isYt) yt.seek(val);
+                      else if (audioRef.current) audioRef.current.currentTime = val;
                       isSeekingRef.current = false;
                     }}
                     className="ink-slider w-full cursor-pointer disabled:opacity-40"
@@ -641,8 +816,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => handlePrev()}
-                      disabled={tracks.length === 0}
+                      onClick={uPrev}
+                      disabled={!uCanSkip}
                       aria-label="上一首"
                       className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg cursor-pointer disabled:opacity-35"
                     >
@@ -650,17 +825,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => void togglePlay()}
-                      aria-label={isPlaying ? '暫停' : '播放'}
+                      onClick={uToggle}
+                      aria-label={uPlaying ? '暫停' : '播放'}
                       className="w-12 h-12 flex items-center justify-center rounded-full cursor-pointer transition-transform active:scale-95"
                       style={{ backgroundColor: accentCol, color: isNight ? '#2A2F3A' : '#F5EFE0' }}
                     >
-                      {isPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 translate-x-0.5" />}
+                      {uPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 translate-x-0.5" />}
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleNext(false)}
-                      disabled={tracks.length === 0}
+                      onClick={uNext}
+                      disabled={!uCanSkip}
                       aria-label="下一首"
                       className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg cursor-pointer disabled:opacity-35"
                     >
@@ -726,11 +901,27 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 </div>
 
                 <p className="text-[11px]" style={{ color: mutedText }}>
-                  檔案僅存於本機瀏覽器，不會上傳任何伺服器 · {repeatLabel}
+                  {isYt
+                    ? `歌曲由 YouTube 官方播放器播放，收藏只存在這台裝置 · ${repeatLabel}`
+                    : `檔案僅存於本機瀏覽器，不會上傳任何伺服器 · ${repeatLabel}`}
                 </p>
               </div>
 
               {/* Right: Playlist with import & drag-reorder */}
+              {isYt ? (
+                <div className="lg:col-span-7">
+                  <YouTubeFavorites
+                    yt={yt}
+                    isNight={isNight}
+                    primaryText={primaryText}
+                    mutedText={mutedText}
+                    accentCol={accentCol}
+                    borderCol={borderCol}
+                    onUserInteract={onUserInteract}
+                    accountSlot={ytAccountSlot?.(yt)}
+                  />
+                </div>
+              ) : (
               <div className="lg:col-span-7 flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium" style={{ color: mutedText }}>
@@ -845,6 +1036,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   )}
                 </div>
               </div>
+              )}
             </div>
           </div>
       </FadePresence>
