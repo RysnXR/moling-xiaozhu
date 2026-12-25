@@ -1,10 +1,20 @@
 import { StudyArt } from '../types';
 
 /**
- * Pure Web Audio API synthesizer for ambient study soundscape & ink-wash SFX.
- * Zero external audio files. Handles autoplay unlocking, 1-second music fade ducking,
- * master mute, and day/night soundscape switching.
+ * 書齋聲景與互動音效。
+ * 優先使用 public/sounds/ 裡的 CC0 真實錄音（來源見 public/sounds/CREDITS.md）；
+ * 錄音還沒載完或載入失敗時，退回原本的 Web Audio 合成音。
+ * 處理自動播放解鎖、音樂播放時環境音淡出、總靜音與日夜聲景切換。
  */
+
+type SampleName =
+  | 'day' | 'night' | 'crackle' | 'brush' | 'brush2' | 'go' | 'blow' | 'blow2'
+  | 'leaf' | 'crunch' | 'sip' | 'zheng' | 'chime';
+
+const SAMPLE_NAMES: SampleName[] = [
+  'day', 'night', 'crackle', 'brush', 'brush2', 'go', 'blow', 'blow2',
+  'leaf', 'crunch', 'sip', 'zheng', 'chime',
+];
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -28,6 +38,60 @@ class SoundEngine {
   private sfxVolume = 0.55;
   private unlocked = false;
 
+  private samples: Partial<Record<SampleName, AudioBuffer>> = {};
+  private samplesLoading = false;
+  private sampleAmbient: {
+    day: AudioBufferSourceNode; night: AudioBufferSourceNode; crackle: AudioBufferSourceNode | null;
+    dayGain: GainNode; nightGain: GainNode; crackleGain: GainNode;
+  } | null = null;
+
+  private loadSamples(): void {
+    if (!this.ctx || this.samplesLoading) return;
+    this.samplesLoading = true;
+    const ctx = this.ctx;
+    const base = import.meta.env.BASE_URL;
+    let pending = SAMPLE_NAMES.length;
+    SAMPLE_NAMES.forEach((name) => {
+      fetch(`${base}sounds/${name}.mp3`)
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+        .then((ab) => ctx.decodeAudioData(ab))
+        .then((buf) => {
+          this.samples[name] = buf;
+        })
+        .catch(() => {
+          // 留給合成音當備援
+        })
+        .finally(() => {
+          pending--;
+          if (pending === 0 && this.ambientRunning && !this.sampleAmbient && this.samples.day && this.samples.night) {
+            // 錄音載好了，把合成風聲換成真實環境音
+            this.stopAmbientNodes();
+            this.startAmbientNodes();
+          }
+        });
+    });
+  }
+
+  /** 播放一段錄音，rate 可微調音高讓每次聽起來略有不同 */
+  private playSample(name: SampleName, opts: { gain?: number; rate?: number; delay?: number } = {}): boolean {
+    const buf = this.samples[name];
+    if (!buf || !this.ctx || !this.sfxGain) return false;
+    const t = this.ctx.currentTime + (opts.delay ?? 0);
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = opts.rate ?? 1;
+    const g = this.ctx.createGain();
+    g.gain.value = opts.gain ?? 1;
+    src.connect(g);
+    g.connect(this.sfxGain);
+    src.start(t);
+    return true;
+  }
+
+  private jitter(amount = 0.06): number {
+    return 1 + (Math.random() * 2 - 1) * amount;
+  }
+
   public unlock(): void {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -44,6 +108,7 @@ class SoundEngine {
       this.ambientGain.connect(this.masterGain);
       this.sfxGain.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
+      this.loadSamples();
     }
 
     if (this.ctx.state === 'suspended') {
@@ -99,6 +164,7 @@ class SoundEngine {
       this.syncAmbientState(this.musicPlaying ? 0.85 : 1.0);
     } else if (modeChanged) {
       this.updateWindTone();
+      this.updateSampleMix(1.2);
       this.syncAmbientState(0.7);
     } else {
       this.syncAmbientState(0.35);
@@ -128,6 +194,11 @@ class SoundEngine {
 
   private startAmbientNodes(): void {
     if (!this.ctx || !this.ambientGain || this.ambientRunning) return;
+
+    if (this.samples.day && this.samples.night) {
+      this.startSampleAmbient();
+      return;
+    }
 
     const buffer = this.createNoiseBuffer(5);
     const source = this.ctx.createBufferSource();
@@ -166,10 +237,56 @@ class SoundEngine {
     this.scheduleNextAmbientEvent();
   }
 
+  private startSampleAmbient(): void {
+    const ctx = this.ctx!;
+    const mk = (buf: AudioBuffer, offset: number) => {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      src.connect(g);
+      g.connect(this.ambientGain!);
+      src.start(0, offset % buf.duration);
+      return { src, g };
+    };
+    const day = mk(this.samples.day!, Math.random() * this.samples.day!.duration);
+    const night = mk(this.samples.night!, Math.random() * this.samples.night!.duration);
+    const crackle = this.samples.crackle ? mk(this.samples.crackle, 0) : null;
+    this.sampleAmbient = {
+      day: day.src, night: night.src, crackle: crackle?.src ?? null,
+      dayGain: day.g, nightGain: night.g, crackleGain: crackle?.g ?? ctx.createGain(),
+    };
+    this.ambientRunning = true;
+    this.updateSampleMix(0.05);
+  }
+
+  private updateSampleMix(fade: number): void {
+    const a = this.sampleAmbient;
+    if (!a || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const tc = Math.max(0.02, fade / 3);
+    a.dayGain.gain.setTargetAtTime(this.isNight ? 0 : 1, now, tc);
+    a.nightGain.gain.setTargetAtTime(this.isNight ? 0.9 : 0, now, tc);
+    // 夜裡燭火未熄時才有細微的燭芯聲
+    a.crackleGain.gain.setTargetAtTime(this.isNight && !this.isSleeping ? 0.22 : 0, now, tc);
+  }
+
   private stopAmbientNodes(): void {
     if (this.eventTimer !== null) {
       window.clearTimeout(this.eventTimer);
       this.eventTimer = null;
+    }
+    if (this.sampleAmbient) {
+      const a = this.sampleAmbient;
+      for (const n of [a.day, a.night, a.crackle]) {
+        try { n?.stop(); } catch { /* ignore */ }
+        n?.disconnect();
+      }
+      a.dayGain.disconnect();
+      a.nightGain.disconnect();
+      a.crackleGain.disconnect();
+      this.sampleAmbient = null;
     }
     try {
       this.windSource?.stop();
@@ -324,6 +441,7 @@ class SoundEngine {
     if (!this.sfxEnabled || this.masterMuted) return;
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
+    if (this.playSample(Math.random() < 0.5 ? 'brush' : 'brush2', { gain: 0.9, rate: this.jitter(0.08) })) return;
 
     const now = this.ctx.currentTime;
     const dur = 0.24;
@@ -351,10 +469,11 @@ class SoundEngine {
     src.start(now);
   }
 
-  public playFeedSound(): void {
+  public playFeedSound(food?: string): void {
     if (!this.sfxEnabled || this.masterMuted) return;
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
+    if (food === 'tea' ? this.playSample('sip', { gain: 0.9 }) : this.playSample('crunch', { gain: 0.85, rate: this.jitter(0.05) })) return;
 
     const now = this.ctx.currentTime;
     const freqs = [392, 523.25];
@@ -379,6 +498,12 @@ class SoundEngine {
     if (!this.sfxEnabled || this.masterMuted) return;
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
+    // 真實古箏單音錄音，用播放速度移到五聲音階上，彈出一小段琶音
+    if (this.samples.zheng) {
+      [1, 1.335, 1.498, 2].forEach((r, i) => this.playSample('zheng', { gain: 0.75 - i * 0.08, rate: r, delay: i * 0.16 }));
+      this.playSample('chime', { gain: 0.25, delay: 0.5 });
+      return;
+    }
 
     // Pentatonic harmonic shimmer: D5 - A5 - D6
     const now = this.ctx.currentTime;
@@ -424,6 +549,9 @@ class SoundEngine {
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
 
+    if (art === 'qin' && this.playSample('zheng', { gain: 0.85, rate: [1, 1.125, 1.335, 1.498][Math.floor(Math.random() * 4)] })) return;
+    if (art === 'qi' && this.playSample('go', { gain: 1, rate: this.jitter(0.04) })) return;
+
     const now = this.ctx.currentTime;
     if (art === 'qin') {
       // Plucked guqin note glide
@@ -464,6 +592,12 @@ class SoundEngine {
     if (!this.sfxEnabled || this.masterMuted) return;
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
+    if (this.samples.leaf) {
+      this.playSample('leaf', { gain: 0.8, rate: this.jitter(0.1) });
+      // 接到時配一聲輕柔的古箏音，五聲音階隨機
+      this.playSample('zheng', { gain: 0.35, rate: [1.498, 1.682, 2, 2.245][Math.floor(Math.random() * 4)] });
+      return;
+    }
 
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -485,6 +619,7 @@ class SoundEngine {
     if (!this.sfxEnabled || this.masterMuted) return;
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
+    if (this.playSample(Math.random() < 0.5 ? 'blow' : 'blow2', { gain: 0.9 })) return;
 
     const now = this.ctx.currentTime;
     const dur = 0.35;

@@ -336,7 +336,7 @@ export default function App() {
       const food = FOODS.find((f) => f.id === foodId);
       if (!food) return;
 
-      soundEngine.playFeedSound();
+      soundEngine.playFeedSound(foodId);
       triggerReaction({ type: 'eat', food: foodId, key: Date.now() }, 1250);
       pushFX([
         { kind: 'stat', text: `${food.name} · 飽足 +${food.hunger}`, x: 50, y: 34 },
