@@ -11,6 +11,13 @@ type SampleName =
   | 'day' | 'brush' | 'brush2' | 'go' | 'blow' | 'blow2'
   | 'leaf' | 'sip' | 'zheng' | 'chime';
 
+/** 錄音音效整體音量（霜試聽後覺得偏大聲） */
+const SAMPLE_SFX_SCALE = 0.55;
+/** 兩段一組的錄音響度不同，個別修正讓聽起來一樣大 */
+const SAMPLE_TRIM: Partial<Record<SampleName, number>> = { brush: 0.5, blow: 0.75 };
+/** 白天竹林環境音的音量 */
+const DAY_AMBIENT_GAIN = 0.6;
+
 const SAMPLE_NAMES: SampleName[] = [
   'day', 'brush', 'brush2', 'go', 'blow', 'blow2',
   'leaf', 'sip', 'zheng', 'chime',
@@ -73,15 +80,27 @@ class SoundEngine {
   }
 
   /** 播放一段錄音，rate 可微調音高讓每次聽起來略有不同 */
-  private playSample(name: SampleName, opts: { gain?: number; rate?: number; delay?: number } = {}): boolean {
+  private playSample(
+    name: SampleName,
+    opts: { gain?: number; rate?: number; delay?: number; fadeIn?: number } = {},
+  ): boolean {
     const buf = this.samples[name];
     if (!buf || !this.ctx || !this.sfxGain) return false;
     const t = this.ctx.currentTime + (opts.delay ?? 0);
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
-    src.playbackRate.value = opts.rate ?? 1;
+    const rate = opts.rate ?? 1;
+    src.playbackRate.value = rate;
+    // 錄音整體壓低，並加淡入淡出，避免突兀的開頭和尾巴
+    const peak = (opts.gain ?? 1) * SAMPLE_SFX_SCALE * (SAMPLE_TRIM[name] ?? 1);
+    const dur = buf.duration / rate;
+    const fadeIn = Math.min(opts.fadeIn ?? 0.02, dur * 0.3);
+    const fadeOut = Math.min(0.4, dur * 0.35);
     const g = this.ctx.createGain();
-    g.gain.value = opts.gain ?? 1;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(peak, t + fadeIn);
+    g.gain.setValueAtTime(peak, t + Math.max(fadeIn, dur - fadeOut));
+    g.gain.linearRampToValueAtTime(0.0001, t + dur);
     src.connect(g);
     g.connect(this.sfxGain);
     src.start(t);
@@ -250,7 +269,8 @@ class SoundEngine {
     };
     const day = mk(this.samples.day!, Math.random() * this.samples.day!.duration);
     this.sampleAmbient = { day: day.src, dayGain: day.g };
-    this.updateSampleMix(0.05);
+    // 竹林聲慢慢淡入
+    this.updateSampleMix(2.4);
   }
 
   private updateSampleMix(fade: number): void {
@@ -258,7 +278,7 @@ class SoundEngine {
     if (!a || !this.ctx) return;
     const now = this.ctx.currentTime;
     const tc = Math.max(0.02, fade / 3);
-    a.dayGain.gain.setTargetAtTime(this.isNight ? 0 : 1, now, tc);
+    a.dayGain.gain.setTargetAtTime(this.isNight ? 0 : DAY_AMBIENT_GAIN, now, tc);
     // 夜裡改回合成風聲、蟲鳴與燭芯聲
     this.windModGain?.gain.setTargetAtTime(this.isNight ? 0.72 : 0, now, tc);
   }
@@ -430,7 +450,7 @@ class SoundEngine {
     if (!this.sfxEnabled || this.masterMuted) return;
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
-    if (this.playSample(Math.random() < 0.5 ? 'brush' : 'brush2', { gain: 0.9, rate: this.jitter(0.08) })) return;
+    if (this.playSample(Math.random() < 0.5 ? 'brush' : 'brush2', { gain: 0.9, rate: this.jitter(0.08), fadeIn: 0.05 })) return;
 
     const now = this.ctx.currentTime;
     const dur = 0.24;
@@ -463,7 +483,7 @@ class SoundEngine {
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
     // 清茶用啜茶錄音；其他食物霜選留原本的合成音
-    if (food === 'tea' && this.playSample('sip', { gain: 0.9 })) return;
+    if (food === 'tea' && this.playSample('sip', { gain: 0.9, fadeIn: 0.04 })) return;
 
     const now = this.ctx.currentTime;
     const freqs = [392, 523.25];
@@ -490,8 +510,8 @@ class SoundEngine {
     if (!this.ctx || !this.sfxGain) return;
     // 真實古箏單音錄音，用播放速度移到五聲音階上，彈出一小段琶音
     if (this.samples.zheng) {
-      [1, 1.335, 1.498, 2].forEach((r, i) => this.playSample('zheng', { gain: 0.75 - i * 0.08, rate: r, delay: i * 0.16 }));
-      this.playSample('chime', { gain: 0.25, delay: 0.5 });
+      [1, 1.335, 1.498, 2].forEach((r, i) => this.playSample('zheng', { gain: 0.75 - i * 0.08, rate: r, delay: i * 0.16, fadeIn: 0.006 }));
+      this.playSample('chime', { gain: 0.25, delay: 0.5, fadeIn: 0.01 });
       return;
     }
 
@@ -539,8 +559,8 @@ class SoundEngine {
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
 
-    if (art === 'qin' && this.playSample('zheng', { gain: 0.85, rate: [1, 1.125, 1.335, 1.498][Math.floor(Math.random() * 4)] })) return;
-    if (art === 'qi' && this.playSample('go', { gain: 1, rate: this.jitter(0.04) })) return;
+    if (art === 'qin' && this.playSample('zheng', { gain: 0.85, rate: [1, 1.125, 1.335, 1.498][Math.floor(Math.random() * 4)], fadeIn: 0.006 })) return;
+    if (art === 'qi' && this.playSample('go', { gain: 1, rate: this.jitter(0.04), fadeIn: 0.004 })) return;
 
     const now = this.ctx.currentTime;
     if (art === 'qin') {
@@ -583,9 +603,9 @@ class SoundEngine {
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
     if (this.samples.leaf) {
-      this.playSample('leaf', { gain: 0.8, rate: this.jitter(0.1) });
+      this.playSample('leaf', { gain: 0.8, rate: this.jitter(0.1), fadeIn: 0.08 });
       // 接到時配一聲輕柔的古箏音，五聲音階隨機
-      this.playSample('zheng', { gain: 0.35, rate: [1.498, 1.682, 2, 2.245][Math.floor(Math.random() * 4)] });
+      this.playSample('zheng', { gain: 0.35, rate: [1.498, 1.682, 2, 2.245][Math.floor(Math.random() * 4)], fadeIn: 0.006 });
       return;
     }
 
@@ -609,7 +629,7 @@ class SoundEngine {
     if (!this.sfxEnabled || this.masterMuted) return;
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
-    if (this.playSample(Math.random() < 0.5 ? 'blow' : 'blow2', { gain: 0.9 })) return;
+    if (this.playSample(Math.random() < 0.5 ? 'blow' : 'blow2', { gain: 0.9, fadeIn: 0.03 })) return;
 
     const now = this.ctx.currentTime;
     const dur = 0.35;
