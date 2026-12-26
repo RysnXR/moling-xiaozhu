@@ -41,6 +41,8 @@ import {
 import { soundEngine } from './utils/soundEngine';
 import { StudyScene } from './components/StudyScene';
 import { BambooLeafGame } from './components/BambooLeafGame';
+import { PipaGame, PipaResult } from './components/PipaGame';
+import { XiangqiGame, XiangqiSolveInfo } from './components/XiangqiGame';
 import { MusicPlayer } from './components/MusicPlayer';
 import { BestiaryView } from './components/BestiaryView';
 import { NameModal } from './components/NameModal';
@@ -96,6 +98,8 @@ export default function App() {
   const [nameModalOpen, setNameModalOpen] = useState(() => !pet.hasNamed);
   const [audioPopoverOpen, setAudioPopoverOpen] = useState(false);
   const [gameOpen, setGameOpen] = useState(false);
+  const [qinOpen, setQinOpen] = useState(false);
+  const [qiOpen, setQiOpen] = useState(false);
   const [devOpen, setDevOpen] = useState(false);
   const [toast, setToast] = useState<string>('');
   const [toastOpen, setToastOpen] = useState(false);
@@ -423,6 +427,35 @@ export default function App() {
     });
   }, [showToast, unlockAudio]);
 
+  // 修習成果入帳：琴（琵琶音遊）、棋（象棋殘局）玩完才給；書、畫仍是點一下
+  const applyStudyReward = useCallback(
+    (artId: StudyArt, expGain: number, scale = 1, poem?: string) => {
+      const art = STUDY_ARTS.find((a) => a.id === artId);
+      if (!art) return;
+      soundEngine.playStudySound(artId);
+      triggerReaction({ type: 'study', art: artId, key: Date.now() }, 1400);
+      pushFX([{ kind: 'stat', text: `${art.fullName} · 修為 +${expGain}`, x: 50, y: 28 }]);
+      showToast(poem ?? art.poem, 2600);
+      applyPetUpdateWithExp((prev) => ({
+        gainedExp: expGain,
+        next: {
+          ...prev,
+          stats: {
+            hunger: clamp(prev.stats.hunger - art.hungerCost, 20, 100),
+            mood: clamp(prev.stats.mood + Math.round(art.moodDelta * scale), 0, 100),
+            spirit: clamp(prev.stats.spirit + Math.round(art.spiritDelta * scale), 0, 100),
+          },
+          studyCounts: {
+            ...prev.studyCounts,
+            [artId]: prev.studyCounts[artId] + 1,
+          },
+          exp: prev.exp + expGain,
+        },
+      }));
+    },
+    [applyPetUpdateWithExp, pushFX, showToast, triggerReaction]
+  );
+
   // Study art handler (琴棋書畫)
   const handleStudy = useCallback(
     (artId: StudyArt) => {
@@ -437,32 +470,38 @@ export default function App() {
         showToast(`${pet.name}有些餓了，先餵點東西再修習吧`);
         return;
       }
-
-      soundEngine.playStudySound(artId);
-      triggerReaction({ type: 'study', art: artId, key: Date.now() }, 1400);
-      pushFX([
-        { kind: 'stat', text: `${art.fullName} · 修為 +${art.expGain}`, x: 50, y: 28 },
-      ]);
-      showToast(art.poem, 2200);
-
-      applyPetUpdateWithExp((prev) => ({
-        gainedExp: art.expGain,
-        next: {
-          ...prev,
-          stats: {
-            hunger: clamp(prev.stats.hunger - art.hungerCost, 20, 100),
-            mood: clamp(prev.stats.mood + art.moodDelta, 0, 100),
-            spirit: clamp(prev.stats.spirit + art.spiritDelta, 0, 100),
-          },
-          studyCounts: {
-            ...prev.studyCounts,
-            [artId]: prev.studyCounts[artId] + 1,
-          },
-          exp: prev.exp + art.expGain,
-        },
-      }));
+      if (artId === 'qin') {
+        setQinOpen(true);
+        return;
+      }
+      if (artId === 'qi') {
+        setQiOpen(true);
+        return;
+      }
+      applyStudyReward(artId, art.expGain);
     },
-    [applyPetUpdateWithExp, pet.isSleeping, pet.name, pet.stats.hunger, pushFX, showToast, triggerReaction, unlockAudio]
+    [applyStudyReward, pet.isSleeping, pet.name, pet.stats.hunger, showToast, unlockAudio]
+  );
+
+  // 琵琶曲終：看評等給修為
+  const handlePipaFinish = useCallback(
+    (res: PipaResult) => {
+      const table = { S: 42, A: 36, B: 30, C: 22, D: 12 } as const;
+      const scale = { S: 1.3, A: 1.15, B: 1, C: 0.8, D: 0.5 }[res.grade];
+      applyStudyReward('qin', table[res.grade], scale, `琵琶一曲《老六板》，評等 ${res.grade}`);
+    },
+    [applyStudyReward]
+  );
+
+  // 殘局解開：步數越多修為越多；用了提示減半；解過的題再解只給一點
+  const handleXiangqiSolve = useCallback(
+    ({ puzzle, firstTime, usedHint }: XiangqiSolveInfo) => {
+      let exp = 10 + puzzle.moves * 8;
+      if (usedHint) exp = Math.round(exp / 2);
+      if (!firstTime) exp = Math.min(exp, 6);
+      applyStudyReward('qi', exp, firstTime ? 1 : 0.4, `解開殘局「${puzzle.name}」`);
+    },
+    [applyStudyReward]
   );
 
   // Mini-game finish reward
@@ -913,7 +952,7 @@ export default function App() {
                             {formName}
                           </span>
                           <span className="text-[10px] tabular-nums" style={{ color: '#789262' }}>
-                            已習 {count}
+                            {art.id === 'qin' ? '彈琵琶 · ' : art.id === 'qi' ? '解殘局 · ' : ''}已習 {count}
                           </span>
                         </button>
                       );
@@ -998,6 +1037,24 @@ export default function App() {
           onClose={() => setGameOpen(false)}
         />
       </FadePresence>
+
+      {qinOpen && (
+        <PipaGame
+          isNight={isNight}
+          petName={pet.name}
+          onFinish={handlePipaFinish}
+          onClose={() => setQinOpen(false)}
+        />
+      )}
+
+      {qiOpen && (
+        <XiangqiGame
+          isNight={isNight}
+          petName={pet.name}
+          onSolve={handleXiangqiSolve}
+          onClose={() => setQiOpen(false)}
+        />
+      )}
 
       <AudioSettingsPopover
         open={audioPopoverOpen}

@@ -653,6 +653,184 @@ class SoundEngine {
     gain.connect(this.sfxGain);
     src.start(now);
   }
+  // ───────────── 小遊戲（古箏音遊、象棋殘局）專用 ─────────────
+  // 走 masterGain 而不是 sfxGain：關掉「互動音效」時音遊仍要聽得到，只有總靜音會讓它靜音。
+  private gameGain: GainNode | null = null;
+
+  private ensureGameBus(): GainNode | null {
+    this.unlock();
+    if (!this.ctx || !this.masterGain) return null;
+    if (!this.gameGain) {
+      this.gameGain = this.ctx.createGain();
+      this.gameGain.gain.value = 0.9;
+      this.gameGain.connect(this.masterGain);
+    }
+    return this.gameGain;
+  }
+
+  /** 音遊的時鐘：AudioContext 的時間（秒），比 rAF 更準 */
+  public gameTime(): number {
+    return this.ctx ? this.ctx.currentTime : performance.now() / 1000;
+  }
+
+  public gameAudioReady(): boolean {
+    return !!this.ctx && this.ctx.state === 'running';
+  }
+
+  /**
+   * 彈一根琵琶弦。以古箏單音錄音為底，縮短餘韻、提亮高頻，再加一點撥片的「顆粒」，
+   * 讓聲音短促清脆、像琵琶。rate 是相對錄音（A3，約 220Hz）的音高倍率。
+   * 回傳 push()：左手推弦時把音高往上推（倍率，例如 1.1225 = 全音）。
+   */
+  public pluckPipa(rate: number, opts: { when?: number; gain?: number; ring?: number } = {}): { push: (ratio: number) => void } {
+    const bus = this.ensureGameBus();
+    const noop = { push: () => {} };
+    if (!bus || !this.ctx) return noop;
+    const ctx = this.ctx;
+    const t = Math.max(ctx.currentTime, opts.when ?? ctx.currentTime);
+    const peak = opts.gain ?? 0.85;
+    const ring = opts.ring ?? 0.75; // 琵琶餘音短
+    const out = ctx.createGain();
+    out.gain.value = 1;
+    out.connect(bus);
+
+    // 撥片觸弦的瞬間：極短的帶通雜訊
+    const nLen = Math.floor(ctx.sampleRate * 0.012);
+    const nBuf = ctx.createBuffer(1, nLen, ctx.sampleRate);
+    const nd = nBuf.getChannelData(0);
+    for (let i = 0; i < nLen; i++) nd[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / nLen, 3);
+    const nSrc = ctx.createBufferSource();
+    nSrc.buffer = nBuf;
+    const nBp = ctx.createBiquadFilter();
+    nBp.type = 'bandpass';
+    nBp.frequency.value = 220 * rate * 6;
+    nBp.Q.value = 2.5;
+    const nG = ctx.createGain();
+    nG.gain.value = peak * 0.22;
+    nSrc.connect(nBp);
+    nBp.connect(nG);
+    nG.connect(out);
+    nSrc.start(t);
+
+    const buf = this.samples.zheng;
+    let target: AudioParam;
+    let base: number;
+    if (buf) {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.setValueAtTime(rate, t);
+      const shelf = ctx.createBiquadFilter();
+      shelf.type = 'highshelf';
+      shelf.frequency.value = 2200;
+      shelf.gain.value = 7;
+      const body = ctx.createBiquadFilter();
+      body.type = 'peaking';
+      body.frequency.value = 1100;
+      body.Q.value = 1.1;
+      body.gain.value = 3;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.002);
+      g.gain.exponentialRampToValueAtTime(peak * 0.35, t + 0.09);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + ring);
+      src.connect(shelf);
+      shelf.connect(body);
+      body.connect(g);
+      g.connect(out);
+      src.start(t);
+      src.stop(t + ring + 0.05);
+      target = src.playbackRate;
+      base = rate;
+    } else {
+      // 錄音沒載到時的備援：鋸齒波撥弦
+      const osc = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      base = 220 * rate;
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(base, t);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(base * 8, t);
+      lp.frequency.exponentialRampToValueAtTime(base * 1.5, t + ring);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(peak * 0.3, t + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + ring);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(out);
+      osc.start(t);
+      osc.stop(t + ring + 0.05);
+      target = osc.frequency;
+    }
+    return {
+      push: (ratio: number) => {
+        const bt = ctx.currentTime;
+        target.cancelScheduledValues(bt);
+        target.setValueAtTime(base, bt);
+        target.linearRampToValueAtTime(base * ratio, bt + 0.18);
+      },
+    };
+  }
+
+  /** 掃弦：四根空弦由低到高快速掃過 */
+  public strumPipa(rates: number[], gain = 0.6): void {
+    const now = this.gameTime();
+    rates.forEach((r, i) => this.pluckPipa(r, { when: now + i * 0.014, gain: gain * (0.8 + i * 0.07), ring: 0.9 }));
+  }
+
+  /** 拍板：每拍擊一板，讓玩家聽得到節奏 */
+  public tapClapper(when: number, accent = false): void {
+    const bus = this.ensureGameBus();
+    if (!bus || !this.ctx) return;
+    const ctx = this.ctx;
+    const t = Math.max(ctx.currentTime, when);
+    const len = Math.floor(ctx.sampleRate * 0.05);
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 6);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = accent ? 1900 : 2400;
+    bp.Q.value = 5;
+    const g = ctx.createGain();
+    g.gain.value = accent ? 0.55 : 0.32;
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(bus);
+    src.start(t);
+  }
+
+  /** 象棋落子：木頭棋子敲在棋盤上的聲音 */
+  public playChessPiece(capture = false): void {
+    const bus = this.ensureGameBus();
+    if (!bus || !this.ctx) return;
+    if (this.samples.go && this.sfxEnabled) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.samples.go;
+      src.playbackRate.value = capture ? 0.82 : 0.92 * this.jitter(0.03);
+      const g = this.ctx.createGain();
+      g.gain.value = capture ? 0.75 : 0.55;
+      src.connect(g);
+      g.connect(this.sfxGain!);
+      src.start();
+      return;
+    }
+    if (!this.sfxEnabled) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(capture ? 620 : 780, now);
+    osc.frequency.exponentialRampToValueAtTime(180, now + 0.05);
+    gain.gain.setValueAtTime(0.3, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(gain);
+    gain.connect(this.sfxGain!);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  }
 }
 
 export const soundEngine = new SoundEngine();
