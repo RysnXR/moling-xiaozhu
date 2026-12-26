@@ -8,12 +8,12 @@ import { StudyArt } from '../types';
  */
 
 type SampleName =
-  | 'day' | 'night' | 'crackle' | 'brush' | 'brush2' | 'go' | 'blow' | 'blow2'
-  | 'leaf' | 'crunch' | 'sip' | 'zheng' | 'chime';
+  | 'day' | 'brush' | 'brush2' | 'go' | 'blow' | 'blow2'
+  | 'leaf' | 'sip' | 'zheng' | 'chime';
 
 const SAMPLE_NAMES: SampleName[] = [
-  'day', 'night', 'crackle', 'brush', 'brush2', 'go', 'blow', 'blow2',
-  'leaf', 'crunch', 'sip', 'zheng', 'chime',
+  'day', 'brush', 'brush2', 'go', 'blow', 'blow2',
+  'leaf', 'sip', 'zheng', 'chime',
 ];
 class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -24,6 +24,7 @@ class SoundEngine {
   private windSource: AudioBufferSourceNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private windLfo: OscillatorNode | null = null;
+  private windModGain: GainNode | null = null;
   private ambientRunning = false;
 
   private eventTimer: number | null = null;
@@ -41,8 +42,7 @@ class SoundEngine {
   private samples: Partial<Record<SampleName, AudioBuffer>> = {};
   private samplesLoading = false;
   private sampleAmbient: {
-    day: AudioBufferSourceNode; night: AudioBufferSourceNode; crackle: AudioBufferSourceNode | null;
-    dayGain: GainNode; nightGain: GainNode; crackleGain: GainNode;
+    day: AudioBufferSourceNode; dayGain: GainNode;
   } | null = null;
 
   private loadSamples(): void {
@@ -63,7 +63,7 @@ class SoundEngine {
         })
         .finally(() => {
           pending--;
-          if (pending === 0 && this.ambientRunning && !this.sampleAmbient && this.samples.day && this.samples.night) {
+          if (pending === 0 && this.ambientRunning && !this.sampleAmbient && this.samples.day) {
             // 錄音載好了，把合成風聲換成真實環境音
             this.stopAmbientNodes();
             this.startAmbientNodes();
@@ -195,11 +195,6 @@ class SoundEngine {
   private startAmbientNodes(): void {
     if (!this.ctx || !this.ambientGain || this.ambientRunning) return;
 
-    if (this.samples.day && this.samples.night) {
-      this.startSampleAmbient();
-      return;
-    }
-
     const buffer = this.createNoiseBuffer(5);
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
@@ -211,7 +206,8 @@ class SoundEngine {
     filter.Q.value = this.isNight ? 0.9 : 1.4;
 
     const windModGain = this.ctx.createGain();
-    windModGain.gain.value = 0.72;
+    // 白天有竹林錄音時，合成風聲只在夜裡出來（夜晚霜選留原本的合成音）
+    windModGain.gain.value = this.samples.day && !this.isNight ? 0 : 0.72;
 
     const lfo = this.ctx.createOscillator();
     lfo.type = 'sine';
@@ -232,8 +228,10 @@ class SoundEngine {
     this.windSource = source;
     this.windFilter = filter;
     this.windLfo = lfo;
+    this.windModGain = windModGain;
     this.ambientRunning = true;
 
+    if (this.samples.day) this.startSampleAmbient();
     this.scheduleNextAmbientEvent();
   }
 
@@ -251,13 +249,7 @@ class SoundEngine {
       return { src, g };
     };
     const day = mk(this.samples.day!, Math.random() * this.samples.day!.duration);
-    const night = mk(this.samples.night!, Math.random() * this.samples.night!.duration);
-    const crackle = this.samples.crackle ? mk(this.samples.crackle, 0) : null;
-    this.sampleAmbient = {
-      day: day.src, night: night.src, crackle: crackle?.src ?? null,
-      dayGain: day.g, nightGain: night.g, crackleGain: crackle?.g ?? ctx.createGain(),
-    };
-    this.ambientRunning = true;
+    this.sampleAmbient = { day: day.src, dayGain: day.g };
     this.updateSampleMix(0.05);
   }
 
@@ -267,9 +259,8 @@ class SoundEngine {
     const now = this.ctx.currentTime;
     const tc = Math.max(0.02, fade / 3);
     a.dayGain.gain.setTargetAtTime(this.isNight ? 0 : 1, now, tc);
-    a.nightGain.gain.setTargetAtTime(this.isNight ? 0.9 : 0, now, tc);
-    // 夜裡燭火未熄時才有細微的燭芯聲
-    a.crackleGain.gain.setTargetAtTime(this.isNight && !this.isSleeping ? 0.22 : 0, now, tc);
+    // 夜裡改回合成風聲、蟲鳴與燭芯聲
+    this.windModGain?.gain.setTargetAtTime(this.isNight ? 0.72 : 0, now, tc);
   }
 
   private stopAmbientNodes(): void {
@@ -279,13 +270,9 @@ class SoundEngine {
     }
     if (this.sampleAmbient) {
       const a = this.sampleAmbient;
-      for (const n of [a.day, a.night, a.crackle]) {
-        try { n?.stop(); } catch { /* ignore */ }
-        n?.disconnect();
-      }
+      try { a.day.stop(); } catch { /* ignore */ }
+      a.day.disconnect();
       a.dayGain.disconnect();
-      a.nightGain.disconnect();
-      a.crackleGain.disconnect();
       this.sampleAmbient = null;
     }
     try {
@@ -297,6 +284,8 @@ class SoundEngine {
     this.windSource?.disconnect();
     this.windFilter?.disconnect();
     this.windLfo?.disconnect();
+    this.windModGain?.disconnect();
+    this.windModGain = null;
     this.windSource = null;
     this.windFilter = null;
     this.windLfo = null;
@@ -358,7 +347,7 @@ class SoundEngine {
         if (this.isNight) {
           if (Math.random() < 0.68) this.playCricketChirp();
           else if (!this.isSleeping) this.playCandleCrackle();
-        } else {
+        } else if (!this.sampleAmbient) {
           this.playDistantBird();
         }
       }
@@ -473,7 +462,8 @@ class SoundEngine {
     if (!this.sfxEnabled || this.masterMuted) return;
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
-    if (food === 'tea' ? this.playSample('sip', { gain: 0.9 }) : this.playSample('crunch', { gain: 0.85, rate: this.jitter(0.05) })) return;
+    // 清茶用啜茶錄音；其他食物霜選留原本的合成音
+    if (food === 'tea' && this.playSample('sip', { gain: 0.9 })) return;
 
     const now = this.ctx.currentTime;
     const freqs = [392, 523.25];
