@@ -43,6 +43,12 @@ export interface Chart {
   beats: Array<{ time: number; accent: boolean }>;
   pass2Start: number;
   duration: number;
+  /** 不用玩家彈、自動輕輕帶出的旋律音（入門譜用，讓曲子仍然聽得出來） */
+  accomp?: Array<{ time: number; rate: number }>;
+  /** 畫面右上角的段落名稱：[第一遍, 第二遍] */
+  passNames?: [string, string];
+  /** 段落開始前浮出的提示字 */
+  banners?: Array<{ time: number; text: string }>;
 }
 
 export const STRING_NAMES = ['老弦', '中弦', '纏弦', '子弦'];
@@ -160,5 +166,80 @@ export function buildLaoLiuBanChart(opts: { bpm1: number; bpm2: number }): Chart
   beats.push({ time: t, accent: true });
 
   notes.sort((a, b) => a.time - b.time);
-  return { notes, beats, pass2Start, duration: t + 1.5 };
+  return {
+    notes, beats, pass2Start, duration: t + 1.5,
+    passNames: ['中板', '快板'],
+    banners: [{ time: pass2Start, text: '轉快板' }],
+  };
+}
+
+/**
+ * 入門譜（獨立重寫，不是把正式譜刪一半）
+ *
+ * 參考音遊低難度譜的通則（例如 osu!taiko 的 Kantan 規範：主要用每兩拍一顆的節奏、
+ * 偶爾每拍一顆，連續每拍一顆最多 7 顆就要接至少 3 拍的休息；同一段不換顏色/操作）：
+ * - 只有一種指法「彈」（往下劃），沒有挑、輪、掃、推。
+ * - 左手自動按品，玩家只管右手。
+ * - 全曲同一個速度，不轉快板。
+ * - 第一遍：每小節第一拍彈一下（每兩拍一顆），每 8 小節的句尾空一下喘口氣。
+ * - 第二遍：每拍彈一下，每句前三小節連彈 6 顆，句尾那一小節休息（3 拍）；最後一句中間先喘一拍再收尾。
+ * - 其他旋律音自動輕輕彈出來，讓曲子還是聽得出是《老六板》。
+ */
+export function buildBeginnerChart(opts: { bpm: number }): Chart {
+  const notes: PluckNote[] = [];
+  const beats: Chart['beats'] = [];
+  const accomp: NonNullable<Chart['accomp']> = [];
+  const spb = 60 / opts.bpm;
+  let id = 1;
+  let t = spb * 2; // 開頭空兩拍
+
+  beats.push({ time: 0, accent: true }, { time: spb, accent: false });
+
+  // 第二遍每句的「休息小節」：句尾長音那一小節
+  const REST_BARS_P2 = new Set([3, 7, 11, 15, 19, 21]);
+  // 第一遍每 8 小節左右空一下
+  const REST_BARS_P1 = new Set([7, 15, 21]);
+
+  const playPass = (pass: 1 | 2) => {
+    LAO_LIU_BAN.forEach((bar, barIdx) => {
+      beats.push({ time: t, accent: true }, { time: t + spb, accent: false });
+      // 這一小節玩家要彈哪幾拍
+      let playBeats: number[];
+      if (pass === 1) playBeats = REST_BARS_P1.has(barIdx) ? [] : [0];
+      else if (barIdx === 24) playBeats = [0]; // 最後一句連彈太長，這裡先喘一拍
+      else if (barIdx === 25) playBeats = [0, 1]; // 最後一小節彈到收尾的長音
+      else playBeats = REST_BARS_P2.has(barIdx) ? [] : [0, 1];
+
+      let pos = 0;
+      bar.forEach(([deg, dur]) => {
+        const time = t + pos * spb;
+        const [string, fret] = DEGREE_POS[deg];
+        const rate = rateOf(string, fret);
+        if (playBeats.includes(pos)) {
+          notes.push({ id: id++, time, tech: 'tan', string, fret, label: DEGREE_LABEL[deg], rate });
+        } else {
+          accomp.push({ time, rate });
+        }
+        pos += dur;
+      });
+      t += 2 * spb;
+    });
+  };
+
+  playPass(1);
+  // 兩遍之間空一小節
+  beats.push({ time: t, accent: true }, { time: t + spb, accent: false });
+  t += 2 * spb;
+  const pass2Start = t;
+  playPass(2);
+
+  notes.sort((a, b) => a.time - b.time);
+  return {
+    notes, beats, pass2Start, duration: t + 1.5, accomp,
+    passNames: ['第一遍', '第二遍'],
+    banners: [
+      { time: spb * 2, text: '每小節彈一下' },
+      { time: pass2Start, text: '第二遍：每拍彈一下' },
+    ],
+  };
 }
