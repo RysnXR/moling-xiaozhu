@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>墨靈小築・隱私權說明</title>
+<style>
+  :root { color-scheme: light; }
+  body { margin: 0; background: #F5EFE0; color: #1F1E1C; font: 16px/1.75 "Noto Serif TC", "PMingLiU", serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 40px 20px 64px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 32px 0 8px; border-left: 3px solid #9D2933; padding-left: 10px; }
+  p, li { color: #2E2D2A; }
+  .seal { display: inline-block; border: 1.5px solid #9D2933; color: #9D2933; padding: 2px 8px; font-size: 14px; margin-bottom: 16px; }
+  a { color: #5E7A63; }
+  small { color: #6B6A65; }
+</style>
+</head>
+<body>
+<main>
+  <span class="seal">墨</span>
+  <h1>墨靈小築・隱私權說明</h1>
+  <small>最後更新：2026 年 12 月 25 日</small>
+
+  <h2>網站做什麼</h2>
+  <p>墨靈小築是一個課程作品網頁，讓你養一隻水墨小墨靈，並在網頁裡用 YouTube 官方嵌入播放器聽歌。網站是純前端靜態網頁，沒有自己的伺服器或資料庫。</p>
+
+  <h2>不登入（訪客）時</h2>
+  <ul>
+    <li>墨靈的狀態、你貼上的 YouTube 收藏、自行匯入的音檔，都只存在你這台裝置的瀏覽器（localStorage、IndexedDB），不會上傳到任何地方。</li>
+    <li>播放影片時會載入 YouTube 的嵌入播放器，YouTube 依其自身的隱私權政策處理播放資料。</li>
+  </ul>
+
+  <h2>用 Google 帳號登入時</h2>
+  <ul>
+    <li><strong>讀取權限（youtube.readonly）：</strong>只用來列出你的 YouTube 頻道名稱、播放清單和「喜歡的影片」，讓你在網頁裡播放。</li>
+    <li><strong>同步權限（youtube）：</strong>只有你按下「同步收藏」並同意後才會要求，用來建立一個私人播放清單「墨靈小築收藏」，並把收藏的歌加進去，或把清單裡的歌帶回收藏。網站不會刪除、修改或上傳你其他的 YouTube 內容。</li>
+    <li>登入後拿到的存取權杖只存在目前分頁的 sessionStorage，大約一小時後失效；網站不會把它傳給 Google 以外的任何對象，也不保存你的密碼。</li>
+    <li>網站不收集、不出售、也不分享你的 Google 使用者資料。對 Google API 資料的使用遵守 <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API 服務使用者資料政策</a>，包含其中的「限定使用」規定。</li>
+  </ul>
+
+  <h2>如何撤銷</h2>
+  <p>你可以隨時在網頁裡按「登出」，或到 <a href="https://myaccount.google.com/permissions" rel="noopener">Google 帳戶的第三方存取權</a> 移除「墨靈小築」。清除瀏覽器的網站資料，就會刪除存在本機的收藏與墨靈狀態。</p>
+
+  <h2>聯絡</h2>
+  <p>有問題可以到本專案的 <a href="https://github.com/RysnXR/moling-xiaozhu" rel="noopener">GitHub 頁面</a> 留言。</p>
+
+  <p><a href="./">← 回到墨靈小築</a></p>
+</main>
+</body>
+</html>
