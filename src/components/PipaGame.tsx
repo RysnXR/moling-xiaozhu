@@ -31,30 +31,61 @@ interface PipaGameProps {
 }
 
 type Judge = 'perfect' | 'great' | 'good' | 'miss';
-export type Mode = 'beginner' | 'easy' | 'normal';
+export type Mode = 'beginner' | 'novice' | 'adept' | 'advanced' | 'normal';
 
 interface ModeConfig {
   label: string;
+  /** 這一級比上一級多了什麼 */
   desc: string;
-  bpm1: number;
-  bpm2: number;
   win: number;
   lunTaps: number;
   /** 提示圈提前出現的秒數 */
   approach: number;
-  /** 入門：重寫的簡單譜、左手自動、彈錯弦或方向也算「可」 */
-  beginner?: boolean;
+  /** 左手自動按品 */
+  leftAuto: boolean;
+  /** 撥錯弦或方向反了也算「可」 */
+  lenient: boolean;
+  build: () => Chart;
 }
 
+/**
+ * 五個難度，每一級只多一樣新東西（參考 osu! 官方的難度階梯：低難度大多每兩拍或每拍一顆、
+ * 要有休息；往上才出現半拍連打和複合操作，相鄰兩級之間不要跳太大）：
+ * 1 入門：只彈重拍，每小節一下 → 2 初學：每拍一下、稍快 → 3 熟手：加「挑」，整條旋律都要彈
+ * → 4 進階：左手自己按品，加掃弦、輪指，轉快板 → 5 正式：加推弦，接近民間速度
+ */
 const MODES: Record<Mode, ModeConfig> = {
-  beginner: { label: '入門', desc: '只要右手往下彈，左手自動', bpm1: 76, bpm2: 76, win: 1.6, lunTaps: 2, approach: 1.15, beginner: true },
-  easy: { label: '進階', desc: '完整指法，速度放慢', bpm1: 66, bpm2: 92, win: 1.4, lunTaps: 2, approach: 1.05 },
-  normal: { label: '正式', desc: '中板轉快板，接近民間速度', bpm1: 84, bpm2: 126, win: 1, lunTaps: 3, approach: 0.95 },
+  beginner: {
+    label: '入門', desc: '只用右手往下彈，第一遍每小節一下、第二遍每拍一下。左手自動。',
+    win: 1.6, lunTaps: 2, approach: 1.15, leftAuto: true, lenient: true,
+    build: () => buildBeginnerChart({ bpm: 76 }),
+  },
+  novice: {
+    label: '初學', desc: '一樣只用「彈」，改成每拍都彈、速度稍快。左手自動。',
+    win: 1.5, lunTaps: 2, approach: 1.1, leftAuto: true, lenient: true,
+    build: () => buildBeginnerChart({ bpm: 84, everyBeat: true }),
+  },
+  adept: {
+    label: '熟手', desc: '加上「挑」：拍上往下彈、半拍往上挑，整條旋律都要彈。左手自動。',
+    win: 1.4, lunTaps: 2, approach: 1.05, leftAuto: true, lenient: false,
+    build: () => buildLaoLiuBanChart({ bpm1: 72, bpm2: 72, lun: false, push: false, sao: false }),
+  },
+  advanced: {
+    label: '進階', desc: '左手要自己按品，加上掃弦和輪指，第二遍轉快板。',
+    win: 1.25, lunTaps: 2, approach: 1.0, leftAuto: false, lenient: false,
+    build: () => buildLaoLiuBanChart({ bpm1: 70, bpm2: 100, push: false }),
+  },
+  normal: {
+    label: '正式', desc: '加上推弦，中板轉快板，接近民間演奏的速度。',
+    win: 1, lunTaps: 3, approach: 0.95, leftAuto: false, lenient: false,
+    build: () => buildLaoLiuBanChart({ bpm1: 84, bpm2: 126 }),
+  },
 };
 
 const BASE_WIN = { perfect: 0.06, great: 0.105, good: 0.16 };
 const LEAD_IN = 2.4;
-const LEFT_GRACE = 0.1; // 右手先撥、左手稍晚按到也算
+const LEFT_GRACE = 0.1;
+const MISTOUCH_MS = 160; // 撥中後這段時間內劃到的其他弦不算 // 右手先撥、左手稍晚按到也算
 const FRETS = [2, 5]; // 這首曲子用到的品位（半音數）
 
 interface NoteState {
@@ -79,6 +110,8 @@ interface PointerInfo {
   /** 右手落指時正好壓在這根弦上：一動就算撥了這根弦 */
   armed: number;
   fired: Map<number, number>;
+  /** 這根手指上一次撥中音的時間：剛撥中後一小段時間內劃過的其他弦不算（避免太用力帶到隔壁弦） */
+  lastHitAt: number;
 }
 
 const isTouchDevice = () =>
@@ -89,7 +122,17 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [phase, setPhase] = useState<'intro' | 'playing' | 'result'>('intro');
-  const [mode, setMode] = useState<Mode>('beginner');
+  const [mode, setMode] = useState<Mode>(() => {
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('moling.pipa.mode') : null;
+    return saved && saved in MODES ? (saved as Mode) : 'beginner';
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('moling.pipa.mode', mode);
+    } catch {
+      // 無痕模式等情況存不了，沒關係
+    }
+  }, [mode]);
   const [touch] = useState(isTouchDevice);
   const [portrait, setPortrait] = useState(() => window.innerHeight > window.innerWidth);
   const [hud, setHud] = useState({ score: 0, progress: 0, pass: '' });
@@ -104,7 +147,7 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
   const popupsRef = useRef<Array<{ text: string; color: string; x: number; y: number; born: number }>>([]);
   const stringFlashRef = useRef<number[]>([0, 0, 0, 0]);
   const scheduledBeatRef = useRef(0);
-  const scheduledAccompRef = useRef(0);
+  const scheduledBackingRef = useRef(0);
   const modeRef = useRef<ModeConfig>(MODES.beginner);
   const leftAutoRef = useRef(!touch); // 電腦版暫時左手自動
   const demoRef = useRef(false); // 示範演奏：自動照譜彈，不給修為
@@ -220,8 +263,9 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
   };
 
   /** 右手的一個動作：劃過弦（down = 往下＝彈、up = 往上＝挑）或點弦（輪） */
-  const rightAction = (string: number, kind: 'down' | 'up' | 'tap') => {
-    if (finishedRef.current) return;
+  /** 回傳 true 表示這一下有對到（或判錯）某個音 */
+  const rightAction = (string: number, kind: 'down' | 'up' | 'tap'): boolean => {
+    if (finishedRef.current) return false;
     const now = songTime();
     stringFlashRef.current[string] = performance.now();
     const win = BASE_WIN.good * modeRef.current.win;
@@ -231,17 +275,17 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
       if (ns.note.tech === 'lun' && ns.judged !== null && !ns.lunDone && ns.note.string === string) {
         ns.lunTaps += 1;
         for (let i = 0; i < 3; i++) soundEngine.pluckPipa(ns.note.rate, { when: soundEngine.gameTime() + i * 0.045, gain: 0.45, ring: 0.2 });
-        return;
+        return true;
       }
     }
 
     const wantTech = kind === 'down' ? 'tan' : kind === 'up' ? 'tiao' : 'lun';
-    let target = notesRef.current.find(
+    const target = notesRef.current.find(
       (ns) => ns.judged === null && ns.pendingLeftAt === null && ns.note.string === string &&
         Math.abs(ns.note.time - now) <= win &&
         (ns.note.tech === wantTech || (ns.note.tech === 'lun' && kind !== 'tap')),
     );
-    if (!target && modeRef.current.beginner && kind !== 'tap') {
+    if (!target && modeRef.current.lenient && kind !== 'tap') {
       // 入門：弦撥錯或方向反了也算「可」，照樣響正確的音，並提示怎麼做比較好
       const near = notesRef.current
         .filter((ns) => ns.judged === null && ns.note.string !== null && Math.abs(ns.note.time - now) <= win)
@@ -252,7 +296,7 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
         const ns2 = near.note.string ?? 1;
         stringFlashRef.current[ns2] = performance.now();
         record('good', pluckX(), stringY(ns2) - 26, near.note.string !== string ? `可・${STRING_NAMES[ns2]}` : '可・往下彈');
-        return;
+        return true;
       }
     }
     if (!target) {
@@ -265,18 +309,18 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
         soundEngine.pluckPipa(wrong.note.rate, { gain: 0.4, ring: 0.3 });
         record('miss', pluckX(), stringY(string) - 26, wrong.note.tech === 'tan' ? '要往下彈' : wrong.note.tech === 'tiao' ? '要往上挑' : '失');
         if (wrong.note.tech === 'lun') wrong.lunDone = true;
-        return;
+        return true;
       }
       // 空撥：照弦響一下，不扣分
       if (kind !== 'tap') soundEngine.pluckPipa(OPEN_RATES[string], { gain: 0.3, ring: 0.35 });
-      return;
+      return false;
     }
     if (!leftOk(target.note)) {
       target.pendingLeftAt = now;
-      return;
+      return true;
     }
     resolve(target, now);
-    target = undefined;
+    return true;
   };
 
   const trySao = () => {
@@ -317,7 +361,7 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
   const start = useCallback(async (demo = false) => {
     soundEngine.unlock();
     demoRef.current = demo;
-    leftAutoRef.current = demo || !touch || !!MODES[mode].beginner;
+    leftAutoRef.current = demo || !touch || MODES[mode].leftAuto;
     if (touch && !demo) {
       try {
         if (!document.fullscreenElement && rootRef.current?.requestFullscreen) await rootRef.current.requestFullscreen();
@@ -329,7 +373,7 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
     }
     const m = MODES[mode];
     modeRef.current = m;
-    const chart = m.beginner ? buildBeginnerChart({ bpm: m.bpm1 }) : buildLaoLiuBanChart({ bpm1: m.bpm1, bpm2: m.bpm2 });
+    const chart = m.build();
     chartRef.current = chart;
     notesRef.current = chart.notes.map((note) => ({
       note, judged: null, pendingLeftAt: null, lunTaps: 0, lunDone: false, pushDeadline: null, pushDone: false, voice: null,
@@ -338,7 +382,7 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
     popupsRef.current = [];
     pointersRef.current.clear();
     scheduledBeatRef.current = 0;
-    scheduledAccompRef.current = 0;
+    scheduledBackingRef.current = 0;
     finishedRef.current = false;
     await new Promise((r) => setTimeout(r, 60));
     songStartRef.current = soundEngine.gameTime() + LEAD_IN;
@@ -426,14 +470,14 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
     if (x < w * 0.46) {
       const s = nearestString(y);
       const f = x < fretX(1) ? 0 : nearestFret(x);
-      pointersRef.current.set(e.pointerId, { zone: 'L', string: s, fret: f, startY: y, lastY: y, pushed: false, crossings: [], armed: -1, fired: new Map() });
+      pointersRef.current.set(e.pointerId, { zone: 'L', string: s, fret: f, startY: y, lastY: y, pushed: false, crossings: [], armed: -1, fired: new Map(), lastHitAt: -1e9 });
       if (s >= 0 && f > 0) onLeftPress(s, f);
     } else if (x > w * 0.52) {
       const s = nearestString(y);
       const onString = s >= 0 && Math.abs(y - stringY(s)) < stringGap() * 0.32;
       pointersRef.current.set(e.pointerId, {
         zone: 'R', string: -1, fret: 0, startY: y, lastY: y, pushed: false, crossings: [],
-        armed: onString ? s : -1, fired: new Map(),
+        armed: onString ? s : -1, fired: new Map(), lastHitAt: -1e9,
       });
       // 落指就在弦上：算一次點弦（輪指用）
       if (onString) rightAction(s, 'tap');
@@ -473,7 +517,7 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
       p.armed = -1;
       p.fired.set(s, t0);
       p.crossings.push({ s, t: t0 });
-      rightAction(s, y > p.startY ? 'down' : 'up');
+      if (rightAction(s, y > p.startY ? 'down' : 'up')) p.lastHitAt = t0;
     }
     // 劃過哪根弦、往哪個方向
     const prev = p.lastY;
@@ -490,8 +534,11 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
         if (distinct.size >= 3) {
           p.crossings = [];
           trySao();
-        } else {
-          rightAction(s, dir);
+        } else if (t - p.lastHitAt < MISTOUCH_MS) {
+          // 剛撥中一根弦，手順勢帶過隔壁弦：不出聲、不判定
+          continue;
+        } else if (rightAction(s, dir)) {
+          p.lastHitAt = t;
         }
       }
     }
@@ -544,12 +591,17 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
         soundEngine.tapClapper(songStartRef.current + b.time, b.accent);
         scheduledBeatRef.current++;
       }
-      // 入門譜：玩家不用彈的旋律音自動輕輕帶出來
-      const acc = chart.accomp;
-      while (acc && scheduledAccompRef.current < acc.length && acc[scheduledAccompRef.current].time < now + 0.25) {
-        const a = acc[scheduledAccompRef.current];
-        if (a.time > now - 0.05) soundEngine.pluckPipa(a.rate, { when: songStartRef.current + a.time, gain: 0.34, ring: 0.55 });
-        scheduledAccompRef.current++;
+      // 背景伴奏：胡琴、三弦、堂鼓、小鑼
+      const bk = chart.backing;
+      while (scheduledBackingRef.current < bk.length && bk[scheduledBackingRef.current].time < now + 0.3) {
+        const e = bk[scheduledBackingRef.current];
+        scheduledBackingRef.current++;
+        if (e.time < now - 0.05) continue;
+        const when = songStartRef.current + e.time;
+        if (e.kind === 'erhu') soundEngine.playErhu(e.rate, when, e.dur, e.gain);
+        else if (e.kind === 'sanxian') soundEngine.pluckSanxian(e.rate, when, e.gain);
+        else if (e.kind === 'drum') soundEngine.hitDrum(when, e.accent);
+        else soundEngine.hitGong(when);
       }
 
       // 示範演奏：時間一到就照譜彈
@@ -747,7 +799,7 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
         const s = n.string ?? 0;
         const y = stringY(s);
         // 左手目標
-        if (n.fret > 0 && !modeRef.current.beginner && (showing || ns.pushDeadline !== null)) {
+        if (n.fret > 0 && !modeRef.current.leftAuto && (showing || ns.pushDeadline !== null)) {
           const fx = fretX(n.fret);
           ctx.globalAlpha = alpha;
           ctx.fillStyle = 'rgba(157,41,51,0.25)';
@@ -857,9 +909,12 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
       ctx.fillStyle = ink;
       ctx.globalAlpha = 0.5;
       ctx.font = `500 ${Math.max(10, Math.min(13, w * 0.015))}px ${serif}`;
-      if (modeRef.current.beginner) {
+      if (modeRef.current.leftAuto && modeRef.current.lenient) {
         ctx.fillText('左手自動按品', w * 0.24, h - 9);
         ctx.fillText(touch ? '右手：圈縮到弦上時往下劃過那根弦' : '圈縮到弦上時按 J', w * 0.74, h - 9);
+      } else if (modeRef.current.leftAuto) {
+        ctx.fillText('左手自動按品', w * 0.24, h - 9);
+        ctx.fillText(touch ? '右手：彈往下劃、挑往上劃' : 'J 彈　K 挑', w * 0.74, h - 9);
       } else if (touch) {
         ctx.fillText('左手：按紅圈的品位', w * 0.24, h - 9);
         ctx.fillText('右手：彈往下劃、挑往上劃、輪連點、掃一路劃過四弦', w * 0.74, h - 9);
@@ -958,11 +1013,39 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
                 </p>
               </div>
 
-              {MODES[mode].beginner ? (
+              <div className="space-y-2">
+                <p className="text-xs font-medium">難度</p>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {(Object.keys(MODES) as Mode[]).map((m, i) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setMode(m)}
+                      aria-pressed={mode === m}
+                      className="min-h-[44px] rounded-lg px-1 py-1.5 text-center cursor-pointer"
+                      style={{
+                        border: mode === m ? '1.5px solid #C9A45C' : '1px solid rgba(117,135,138,0.45)',
+                        backgroundColor: mode === m ? 'rgba(201,164,92,0.14)' : 'transparent',
+                      }}
+                    >
+                      <span className="block text-[10px] tabular-nums" style={{ color: muted }}>{'一二三四五'[i]}</span>
+                      <span className="block text-sm font-display font-semibold">{MODES[m].label}</span>
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs leading-relaxed" style={{ color: muted }}>{MODES[mode].desc}</p>
+              </div>
+
+              {MODES[mode].leftAuto ? (
                 <div className="rounded-lg p-3 space-y-1 text-xs leading-relaxed" style={{ backgroundColor: cardBg }}>
-                  <p className="font-display font-semibold">入門 · 只用右手「彈」</p>
+                  <p className="font-display font-semibold">怎麼彈</p>
                   <p style={{ color: muted }}>
-                    {`左手會自動按好。圈縮到哪根弦上，就在那根弦上${touch ? '往下劃一下' : '按 J'}。第一遍每小節彈一下，第二遍每拍彈一下，其他的音會自己響。${touch ? '撥錯弦也算「可」。' : ''}`}
+                    {MODES[mode].lenient
+                      ? `圈縮到哪根弦上，就在那根弦上${touch ? '往下劃一下' : '按 J'}。${touch ? '撥錯弦也算「可」。' : ''}`
+                      : touch
+                        ? '圈縮到弦上時，「彈」往下劃過那根弦、「挑」往上劃過那根弦。'
+                        : '圈縮到弦上時，「彈」按 J、「挑」按 K。'}
+                    背景有胡琴、三弦和鼓一起合奏，跟著胡琴的旋律彈就對了。
                   </p>
                 </div>
               ) : (
@@ -984,27 +1067,6 @@ export const PipaGame: React.FC<PipaGameProps> = ({ isNight, petName, onFinish, 
                   )}
                 </>
               )}
-
-              <div className="space-y-2">
-                <p className="text-xs font-medium">難度</p>
-                <div className="grid grid-cols-3 gap-2">
-                  {(Object.keys(MODES) as Mode[]).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setMode(m)}
-                      className="min-h-[44px] rounded-lg px-3 py-2 text-left cursor-pointer"
-                      style={{
-                        border: mode === m ? '1.5px solid #C9A45C' : '1px solid rgba(117,135,138,0.45)',
-                        backgroundColor: mode === m ? 'rgba(201,164,92,0.14)' : 'transparent',
-                      }}
-                    >
-                      <span className="block text-sm font-display font-semibold">{MODES[m].label}</span>
-                      <span className="block text-[11px]" style={{ color: muted }}>{MODES[m].desc}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
 
               {blocked ? (
                 <div className="rounded-lg p-4 text-center space-y-1" style={{ border: '1px dashed #9D2933' }}>

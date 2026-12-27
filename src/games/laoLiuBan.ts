@@ -43,12 +43,40 @@ export interface Chart {
   beats: Array<{ time: number; accent: boolean }>;
   pass2Start: number;
   duration: number;
-  /** 不用玩家彈、自動輕輕帶出的旋律音（入門譜用，讓曲子仍然聽得出來） */
-  accomp?: Array<{ time: number; rate: number }>;
+  /** 背景伴奏：胡琴拉旋律、三弦撥低音、堂鼓與小鑼點段落 */
+  backing: BackingEvent[];
   /** 畫面右上角的段落名稱：[第一遍, 第二遍] */
   passNames?: [string, string];
   /** 段落開始前浮出的提示字 */
   banners?: Array<{ time: number; text: string }>;
+}
+
+export type BackingEvent =
+  | { kind: 'erhu'; time: number; rate: number; dur: number; gain: number }
+  | { kind: 'sanxian'; time: number; rate: number; gain: number }
+  | { kind: 'drum'; time: number; accent: boolean }
+  | { kind: 'gong'; time: number };
+
+/**
+ * 背景伴奏（每一小節）：
+ * - 胡琴：整條旋律照拉，讓玩家就算只彈幾個音，也聽得到完整的曲子。
+ * - 三弦：每拍撥一下這一拍的旋律音，低八度。
+ * - 堂鼓：每句開頭重擊；fast 時每小節都打。
+ */
+function backingForBar(
+  out: BackingEvent[], bar: Array<[string, number]>, barIdx: number, t: number, spb: number,
+  opts: { erhuGain: number; fast: boolean },
+) {
+  let pos = 0;
+  for (const [deg, dur] of bar) {
+    const [string, fret] = DEGREE_POS[deg];
+    const rate = rateOf(string, fret);
+    out.push({ kind: 'erhu', time: t + pos * spb, rate, dur: dur * spb * 0.96, gain: opts.erhuGain });
+    if (pos % 1 === 0) out.push({ kind: 'sanxian', time: t + pos * spb, rate: rate / 2, gain: pos === 0 ? 0.3 : 0.2 });
+    pos += dur;
+  }
+  if (barIdx % 4 === 0) out.push({ kind: 'drum', time: t, accent: true });
+  else if (opts.fast) out.push({ kind: 'drum', time: t, accent: false });
 }
 
 export const STRING_NAMES = ['老弦', '中弦', '纏弦', '子弦'];
@@ -112,15 +140,30 @@ const PUSH_BARS = new Set([3, 9, 11, 19]);
 /** 推弦往上推多少：全音 */
 export const PUSH_RATIO = 1.1225;
 
-export function buildLaoLiuBanChart(opts: { bpm1: number; bpm2: number }): Chart {
+export function buildLaoLiuBanChart(opts: {
+  bpm1: number;
+  bpm2: number;
+  /** 句尾長音用輪指 */
+  lun?: boolean;
+  /** 第二遍句尾推弦 */
+  push?: boolean;
+  /** 開頭、轉板、結尾掃弦 */
+  sao?: boolean;
+}): Chart {
+  const useLun = opts.lun ?? true;
+  const usePush = opts.push ?? true;
+  const useSao = opts.sao ?? true;
   const notes: PluckNote[] = [];
   const beats: Chart['beats'] = [];
+  const backing: BackingEvent[] = [];
   let id = 1;
   let t = 0;
 
   const spb1 = 60 / opts.bpm1;
-  const sao = (time: number) =>
-    notes.push({ id: id++, time, tech: 'sao', string: null, fret: 0, label: '掃', rate: 1 });
+  const sao = (time: number) => {
+    backing.push({ kind: 'gong', time });
+    if (useSao) notes.push({ id: id++, time, tech: 'sao', string: null, fret: 0, label: '掃', rate: 1 });
+  };
 
   // 開頭：掃弦起板，空兩拍
   sao(0);
@@ -131,6 +174,7 @@ export function buildLaoLiuBanChart(opts: { bpm1: number; bpm2: number }): Chart
     const spb = 60 / bpm;
     LAO_LIU_BAN.forEach((bar, barIdx) => {
       beats.push({ time: t, accent: true }, { time: t + spb, accent: false });
+      backingForBar(backing, bar, barIdx, t, spb, { erhuGain: 0.07, fast: pass === 2 });
       let pos = 0;
       bar.forEach(([deg, dur], noteIdx) => {
         const time = t + pos * spb;
@@ -140,11 +184,11 @@ export function buildLaoLiuBanChart(opts: { bpm1: number; bpm2: number }): Chart
         let holdSec: number | undefined;
         let push = false;
         let [string, fret] = DEGREE_POS[deg];
-        if (pass === 1 && isLastLong && LUN_BARS.has(barIdx)) {
+        if (useLun && pass === 1 && isLastLong && LUN_BARS.has(barIdx)) {
           tech = 'lun';
           holdSec = spb * 0.9;
         }
-        if (pass === 2 && isLastLong && PUSH_BARS.has(barIdx) && deg === '2') {
+        if (usePush && pass === 2 && isLastLong && PUSH_BARS.has(barIdx) && deg === '2') {
           push = true;
           string = 0;
           fret = 5;
@@ -166,10 +210,11 @@ export function buildLaoLiuBanChart(opts: { bpm1: number; bpm2: number }): Chart
   beats.push({ time: t, accent: true });
 
   notes.sort((a, b) => a.time - b.time);
+  const faster = opts.bpm2 > opts.bpm1;
   return {
-    notes, beats, pass2Start, duration: t + 1.5,
-    passNames: ['中板', '快板'],
-    banners: [{ time: pass2Start, text: '轉快板' }],
+    notes, beats, pass2Start, duration: t + 1.5, backing,
+    passNames: faster ? ['中板', '快板'] : ['第一遍', '第二遍'],
+    banners: [{ time: pass2Start, text: faster ? '轉快板' : '第二遍' }],
   };
 }
 
@@ -183,12 +228,16 @@ export function buildLaoLiuBanChart(opts: { bpm1: number; bpm2: number }): Chart
  * - 全曲同一個速度，不轉快板。
  * - 第一遍：每小節第一拍彈一下（每兩拍一顆），每 8 小節的句尾空一下喘口氣。
  * - 第二遍：每拍彈一下，每句前三小節連彈 6 顆，句尾那一小節休息（3 拍）；最後一句中間先喘一拍再收尾。
- * - 其他旋律音自動輕輕彈出來，讓曲子還是聽得出是《老六板》。
+ * - 背景胡琴整條旋律照拉，讓曲子還是聽得出是《老六板》。
  */
-export function buildBeginnerChart(opts: { bpm: number }): Chart {
+export function buildBeginnerChart(opts: {
+  bpm: number;
+  /** 初學：兩遍都每拍彈一下（只在每 8 小節的句尾休息） */
+  everyBeat?: boolean;
+}): Chart {
   const notes: PluckNote[] = [];
   const beats: Chart['beats'] = [];
-  const accomp: NonNullable<Chart['accomp']> = [];
+  const backing: BackingEvent[] = [];
   const spb = 60 / opts.bpm;
   let id = 1;
   let t = spb * 2; // 開頭空兩拍
@@ -204,8 +253,10 @@ export function buildBeginnerChart(opts: { bpm: number }): Chart {
     LAO_LIU_BAN.forEach((bar, barIdx) => {
       beats.push({ time: t, accent: true }, { time: t + spb, accent: false });
       // 這一小節玩家要彈哪幾拍
+      backingForBar(backing, bar, barIdx, t, spb, { erhuGain: 0.1, fast: pass === 2 });
       let playBeats: number[];
-      if (pass === 1) playBeats = REST_BARS_P1.has(barIdx) ? [] : [0];
+      if (opts.everyBeat) playBeats = REST_BARS_P1.has(barIdx) ? [] : [0, 1];
+      else if (pass === 1) playBeats = REST_BARS_P1.has(barIdx) ? [] : [0];
       else if (barIdx === 24) playBeats = [0]; // 最後一句連彈太長，這裡先喘一拍
       else if (barIdx === 25) playBeats = [0, 1]; // 最後一小節彈到收尾的長音
       else playBeats = REST_BARS_P2.has(barIdx) ? [] : [0, 1];
@@ -217,8 +268,6 @@ export function buildBeginnerChart(opts: { bpm: number }): Chart {
         const rate = rateOf(string, fret);
         if (playBeats.includes(pos)) {
           notes.push({ id: id++, time, tech: 'tan', string, fret, label: DEGREE_LABEL[deg], rate });
-        } else {
-          accomp.push({ time, rate });
         }
         pos += dur;
       });
@@ -226,20 +275,22 @@ export function buildBeginnerChart(opts: { bpm: number }): Chart {
     });
   };
 
+  backing.push({ kind: 'gong', time: spb * 2 });
   playPass(1);
   // 兩遍之間空一小節
   beats.push({ time: t, accent: true }, { time: t + spb, accent: false });
   t += 2 * spb;
   const pass2Start = t;
+  backing.push({ kind: 'gong', time: t });
   playPass(2);
+  backing.push({ kind: 'gong', time: t });
 
   notes.sort((a, b) => a.time - b.time);
   return {
-    notes, beats, pass2Start, duration: t + 1.5, accomp,
+    notes, beats, pass2Start, duration: t + 1.5, backing,
     passNames: ['第一遍', '第二遍'],
-    banners: [
-      { time: spb * 2, text: '每小節彈一下' },
-      { time: pass2Start, text: '第二遍：每拍彈一下' },
-    ],
+    banners: opts.everyBeat
+      ? [{ time: spb * 2, text: '每拍彈一下' }, { time: pass2Start, text: '第二遍' }]
+      : [{ time: spb * 2, text: '每小節彈一下' }, { time: pass2Start, text: '第二遍：每拍彈一下' }],
   };
 }

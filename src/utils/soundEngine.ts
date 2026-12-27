@@ -778,6 +778,149 @@ class SoundEngine {
     rates.forEach((r, i) => this.pluckPipa(r, { when: now + i * 0.014, gain: gain * (0.8 + i * 0.07), ring: 0.9 }));
   }
 
+  // ───── 背景伴奏（全部即時合成，沒有版權問題）─────
+  // 《弦索十三套》本來就是琵琶、三弦、胡琴、箏一起合奏的譜，大家奏同一條旋律、各自加花。
+  // 玩家負責琵琶，背景由胡琴拉旋律、三弦撥低音、堂鼓與小鑼點段落。
+
+  /** 胡琴（二胡）：兩支鋸齒波疊在一起、低通濾掉刺耳高頻，慢起音加延遲的揉弦，模擬拉弓的長音 */
+  public playErhu(rate: number, when: number, dur: number, gain = 0.1): void {
+    const bus = this.ensureGameBus();
+    if (!bus || !this.ctx) return;
+    const ctx = this.ctx;
+    const t = Math.max(ctx.currentTime, when);
+    const f = 219.4 * rate;
+    const len = Math.max(0.12, dur);
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(0.0001, t);
+    out.gain.linearRampToValueAtTime(gain, t + Math.min(0.07, len * 0.3));
+    out.gain.setValueAtTime(gain, t + len * 0.85);
+    out.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.12);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = Math.min(3200, f * 5);
+    lp.Q.value = 0.8;
+    const body = ctx.createBiquadFilter();
+    body.type = 'peaking';
+    body.frequency.value = 900;
+    body.Q.value = 1.2;
+    body.gain.value = 4;
+    lp.connect(body);
+    body.connect(out);
+    out.connect(bus);
+    // 揉弦：音頭穩一下再開始微微抖動
+    const vib = ctx.createOscillator();
+    vib.frequency.value = 5.6;
+    const vibG = ctx.createGain();
+    vibG.gain.setValueAtTime(0, t);
+    vibG.gain.linearRampToValueAtTime(f * 0.006, t + Math.min(0.25, len * 0.6));
+    vib.connect(vibG);
+    [0, 4].forEach((cents) => {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(f * Math.pow(2, cents / 1200), t);
+      vibG.connect(o.frequency);
+      o.connect(lp);
+      o.start(t);
+      o.stop(t + len + 0.15);
+    });
+    vib.start(t);
+    vib.stop(t + len + 0.15);
+  }
+
+  /** 三弦：用同一份撥弦錄音降八度、悶一點，當低音 */
+  public pluckSanxian(rate: number, when: number, gain = 0.32): void {
+    const bus = this.ensureGameBus();
+    if (!bus || !this.ctx) return;
+    const ctx = this.ctx;
+    const t = Math.max(ctx.currentTime, when);
+    const buf = this.samples.zheng;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 1100;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+    lp.connect(g);
+    g.connect(bus);
+    if (buf) {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = rate;
+      src.connect(lp);
+      src.start(t);
+      src.stop(t + 0.6);
+    } else {
+      const o = ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.value = 219.4 * rate;
+      o.connect(lp);
+      o.start(t);
+      o.stop(t + 0.6);
+    }
+  }
+
+  /** 堂鼓：低沉的一聲「咚」（正弦波往下滑 + 一點皮面雜音） */
+  public hitDrum(when: number, accent = false): void {
+    const bus = this.ensureGameBus();
+    if (!bus || !this.ctx) return;
+    const ctx = this.ctx;
+    const t = Math.max(ctx.currentTime, when);
+    const peak = accent ? 0.42 : 0.26;
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(accent ? 120 : 105, t);
+    o.frequency.exponentialRampToValueAtTime(58, t + 0.22);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+    o.connect(g);
+    g.connect(bus);
+    o.start(t);
+    o.stop(t + 0.4);
+    const len = Math.floor(ctx.sampleRate * 0.04);
+    const nb = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = nb.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 4);
+    const n = ctx.createBufferSource();
+    n.buffer = nb;
+    const nlp = ctx.createBiquadFilter();
+    nlp.type = 'lowpass';
+    nlp.frequency.value = 700;
+    const ng = ctx.createGain();
+    ng.gain.value = peak * 0.5;
+    n.connect(nlp);
+    nlp.connect(ng);
+    ng.connect(bus);
+    n.start(t);
+  }
+
+  /** 小鑼：幾個不成整數倍的泛音一起慢慢消失，帶一點往上滑的「嗆」 */
+  public hitGong(when: number, gain = 0.12): void {
+    const bus = this.ensureGameBus();
+    if (!bus || !this.ctx) return;
+    const ctx = this.ctx;
+    const t = Math.max(ctx.currentTime, when);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+    g.connect(bus);
+    [1, 1.47, 2.09, 2.76, 3.4].forEach((m, i) => {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(560 * m, t);
+      o.frequency.linearRampToValueAtTime(560 * m * 1.03, t + 0.25);
+      const og = ctx.createGain();
+      og.gain.value = 1 / (i + 1.5);
+      o.connect(og);
+      og.connect(g);
+      o.start(t);
+      o.stop(t + 1.45);
+    });
+  }
+
   /** 拍板：每拍擊一板，讓玩家聽得到節奏 */
   public tapClapper(when: number, accent = false): void {
     const bus = this.ensureGameBus();

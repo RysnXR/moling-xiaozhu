@@ -488,9 +488,9 @@ export default function App() {
     (res: PipaResult) => {
       const table = { S: 42, A: 36, B: 30, C: 22, D: 12 } as const;
       const scale = { S: 1.3, A: 1.15, B: 1, C: 0.8, D: 0.5 }[res.grade];
-      // 難度越高修為越多：入門六成、進階八成、正式全額
-      const modeMul = { beginner: 0.6, easy: 0.8, normal: 1 }[res.mode];
-      const modeName = { beginner: '入門', easy: '進階', normal: '正式' }[res.mode];
+      // 難度越高修為越多：入門五成、初學六成半、熟手八成、進階九成、正式全額
+      const modeMul = { beginner: 0.5, novice: 0.65, adept: 0.8, advanced: 0.9, normal: 1 }[res.mode];
+      const modeName = { beginner: '入門', novice: '初學', adept: '熟手', advanced: '進階', normal: '正式' }[res.mode];
       applyStudyReward('qin', Math.round(table[res.grade] * modeMul), scale, `琵琶一曲《老六板》（${modeName}），評等 ${res.grade}`);
     },
     [applyStudyReward]
